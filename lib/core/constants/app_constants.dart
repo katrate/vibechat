@@ -9,7 +9,8 @@ const kVibeStickers = [
   'Yapping', 'Sus', 'L', 'Ick', 'Cringe', 'Simp', 'Ghosting', 'Salty', 
   'Pookie', 'Twin', "It's Giving", 'Aesthetic', 'Bae', 'Vibe Check', 'Tea', 
   'Main Character Energy', 'Savage', 'Mood', 'Bet', 'Yeet', 'Stan', 'Read', 
-  'W', 'Receipts', 'Shook', 'Serving', 'Lowkey', 'Highkey', 'Spilling'
+  'W', 'Receipts', 'Shook', 'Serving', 'Lowkey', 'Highkey', 'Spilling',
+  'Clock it'
 ];
 
 /// Available avatar emojis for quick-select in profile settings.
