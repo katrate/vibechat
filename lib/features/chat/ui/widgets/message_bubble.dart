@@ -192,55 +192,71 @@ class MessageBubble extends StatelessWidget {
     );
   }
 
+  Widget _buildReplyPreview() {
+    if (!message.hasReply()) return const SizedBox.shrink();
+    return GestureDetector(
+      onTap: () {
+        final rId = message.getReplyId();
+        if (rId != null && onReplyTap != null) onReplyTap!(rId);
+      },
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: Colors.black.withOpacity(0.2),
+          borderRadius: BorderRadius.circular(8),
+          border: const Border(left: BorderSide(color: AppColors.electricPurple, width: 4)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              message.getReplySender() ?? 'Someone',
+              style: const TextStyle(color: AppColors.electricPurple, fontWeight: FontWeight.bold, fontSize: 12),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              message.getReplySnippet() ?? '',
+              style: const TextStyle(color: Colors.white70, fontSize: 13),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildContent(bool isMe) {
     switch (message.type) {
       case 'VOICE':
-        return _VoiceBubble(
-          message: message,
-          isMe: isMe,
-          isPlaying: _isPlaying,
-          playbackProgress: _isPlaying ? playbackProgress : 0.0,
-          onPlay: onPlayAudio,
+        return Column(
+          crossAxisAlignment: isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+          children: [
+            _buildReplyPreview(),
+            _VoiceBubble(
+              message: message,
+              isMe: isMe,
+              isPlaying: _isPlaying,
+              playbackProgress: _isPlaying ? playbackProgress : 0.0,
+              onPlay: onPlayAudio,
+            ),
+          ],
         );
       case 'STICKER':
-        return _StickerBubble(message: message);
+        return Column(
+          crossAxisAlignment: isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+          children: [
+            _buildReplyPreview(),
+            _StickerBubble(message: message),
+          ],
+        );
       case 'TEXT':
       default:
         return Column(
           crossAxisAlignment: isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
           children: [
-            if (message.hasReply())
-              GestureDetector(
-                onTap: () {
-                  final rId = message.getReplyId();
-                  if (rId != null && onReplyTap != null) onReplyTap!(rId);
-                },
-                child: Container(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withOpacity(0.2),
-                    borderRadius: BorderRadius.circular(8),
-                    border: const Border(left: BorderSide(color: AppColors.electricPurple, width: 4)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        message.getReplySender() ?? 'Someone',
-                        style: const TextStyle(color: AppColors.electricPurple, fontWeight: FontWeight.bold, fontSize: 12),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        message.getReplySnippet() ?? '',
-                        style: const TextStyle(color: Colors.white70, fontSize: 13),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+            _buildReplyPreview(),
             Text(
               message.getCleanText() ?? '',
               style: const TextStyle(fontSize: 14, color: Colors.white, height: 1.4),
@@ -312,11 +328,11 @@ class _VoiceBubble extends StatelessWidget {
                     style: const TextStyle(fontSize: 9, color: Colors.grey),
                   ),
                   if (message.textContent != null &&
-                      message.textContent != 'vibe recording' &&
-                      message.textContent!.isNotEmpty)
+                      message.textContent!.isNotEmpty &&
+                      message.getCleanText() != 'vibe recording')
                     Flexible(
                       child: Text(
-                        '"${message.textContent}"',
+                        '"${message.getCleanText()}"',
                         style: const TextStyle(
                           fontSize: 9,
                           fontStyle: FontStyle.italic,

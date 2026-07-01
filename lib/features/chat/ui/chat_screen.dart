@@ -103,14 +103,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       ref.read(chatProvider.notifier).editMessage(_editingMessageId!, text);
       setState(() => _editingMessageId = null);
     } else {
-      String finalTxt = text;
+      final prefix = _buildReplyPrefix();
+      final finalTxt = prefix != null ? '$prefix$text' : text;
       if (_replyingToMessageId != null) {
-        final replyMsg = ref.read(chatProvider).messages.where((m) => m.id == _replyingToMessageId).firstOrNull;
-        if (replyMsg != null) {
-          final cleanSnippet = replyMsg.getCleanText()?.replaceAll('\n', ' ') ?? (replyMsg.type == 'VOICE' ? 'Voice Message' : 'Sticker');
-          final snippet = cleanSnippet.length > 50 ? '${cleanSnippet.substring(0, 50)}...' : cleanSnippet;
-          finalTxt = '__REPLY:${replyMsg.id}:${replyMsg.sender}:${snippet}__\n$text';
-        }
         setState(() => _replyingToMessageId = null);
       }
       ref.read(chatProvider.notifier).sendTextMessage(finalTxt);
@@ -213,9 +208,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
+  String? _buildReplyPrefix() {
+    if (_replyingToMessageId == null) return null;
+    final replyMsg = ref.read(chatProvider).messages.where((m) => m.id == _replyingToMessageId).firstOrNull;
+    if (replyMsg == null) return null;
+    final cleanSnippet = replyMsg.getCleanText()?.replaceAll('\n', ' ') ??
+        (replyMsg.type == 'VOICE' ? 'Voice Message' : 'Sticker');
+    final snippet = cleanSnippet.length > 50 ? '${cleanSnippet.substring(0, 50)}...' : cleanSnippet;
+    return '__REPLY:${replyMsg.id}:${replyMsg.sender}:${snippet}__\n';
+  }
+
   void _sendSticker(String sticker) {
     setState(() => _showStickerDrawer = false);
-    ref.read(chatProvider.notifier).sendSticker(sticker);
+    final prefix = _buildReplyPrefix();
+    ref.read(chatProvider.notifier).sendSticker(sticker, replyPrefix: prefix);
+    if (_replyingToMessageId != null) {
+      setState(() => _replyingToMessageId = null);
+    }
     _scrollToBottom();
   }
 
@@ -431,7 +440,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     setState(() => _showStickerDrawer = !_showStickerDrawer),
                 onRecordStart: () => ref.read(chatProvider.notifier).recordPress(),
                 onRecordEnd: () {
-                  ref.read(chatProvider.notifier).recordRelease();
+                  final prefix = _buildReplyPrefix();
+                  ref.read(chatProvider.notifier).recordRelease(replyPrefix: prefix);
+                  if (_replyingToMessageId != null) {
+                    setState(() => _replyingToMessageId = null);
+                  }
                   _scrollToBottom();
                 },
                 liveAmplitudes: audioState.liveAmplitudes,

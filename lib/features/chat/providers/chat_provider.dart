@@ -294,13 +294,13 @@ class ChatNotifier extends StateNotifier<ChatState> {
 
   // ── Send Sticker ──────────────────────────────────────────────────────────
 
-  Future<void> sendSticker(String stickerName) async {
+  Future<void> sendSticker(String stickerName, {String? replyPrefix}) async {
     final msg = VibeMessage(
       sender: 'Me',
       senderAvatar: '👤',
       type: 'STICKER',
       stickerName: stickerName,
-      textContent: 'Sent Sticker',
+      textContent: '${replyPrefix ?? ''}Sent Sticker',
       timestamp: DateTime.now().millisecondsSinceEpoch,
       status: 'pending',
     );
@@ -323,7 +323,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
     await _ref.read(audioProvider.notifier).startRecording();
   }
 
-  Future<void> recordRelease() async {
+  Future<void> recordRelease({String? replyPrefix}) async {
     final result = await _ref.read(audioProvider.notifier).stopRecording();
     if (result == null) return;
 
@@ -334,7 +334,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
       audioPath: result.audioPath,
       audioDurationMs: result.durationMs,
       waveformData: result.waveformData,
-      textContent: 'vibe recording',
+      textContent: '${replyPrefix ?? ''}vibe recording',
       timestamp: DateTime.now().millisecondsSinceEpoch,
       status: 'pending',
     );
