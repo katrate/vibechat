@@ -212,8 +212,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (_replyingToMessageId == null) return null;
     final replyMsg = ref.read(chatProvider).messages.where((m) => m.id == _replyingToMessageId).firstOrNull;
     if (replyMsg == null) return null;
-    final cleanSnippet = replyMsg.getCleanText()?.replaceAll('\n', ' ') ??
-        (replyMsg.type == 'VOICE' ? 'Voice Message' : 'Sticker');
+    final cleanSnippet = replyMsg.type == 'STICKER'
+        ? (replyMsg.stickerName ?? 'Sticker')
+        : (replyMsg.getCleanText()?.replaceAll('\n', ' ') ??
+            (replyMsg.type == 'VOICE' ? 'Voice Message' : ''));
     final snippet = cleanSnippet.length > 50 ? '${cleanSnippet.substring(0, 50)}...' : cleanSnippet;
     return '__REPLY:${replyMsg.id}:${replyMsg.sender}:${snippet}__\n';
   }
