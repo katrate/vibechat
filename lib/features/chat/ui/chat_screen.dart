@@ -65,16 +65,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   void _scrollToBottom() {
+    void scrollUntilStable() {
+      if (!_scrollCtrl.hasClients) return;
+      final target = _scrollCtrl.position.maxScrollExtent;
+      if ((_scrollCtrl.offset - target).abs() > 0.5) {
+        _scrollCtrl.jumpTo(target);
+        WidgetsBinding.instance.addPostFrameCallback((_) => scrollUntilStable());
+      }
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!_scrollCtrl.hasClients) return;
-        _scrollCtrl.jumpTo(_scrollCtrl.position.maxScrollExtent);
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (_scrollCtrl.hasClients) {
-            _scrollCtrl.jumpTo(_scrollCtrl.position.maxScrollExtent);
-          }
-        });
-      });
+      WidgetsBinding.instance.addPostFrameCallback((_) => scrollUntilStable());
     });
   }
 
