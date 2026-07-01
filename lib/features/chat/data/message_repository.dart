@@ -181,7 +181,7 @@ class MessageRepository {
     return VibeMessage(
       id: (dto['id'] as num?)?.toInt() ?? 0,
       sender: isMe ? 'Me' : (dto['sender_name'] as String? ?? 'Unknown'),
-      senderAvatar: isMe ? '👤' : (dto['sender_avatar'] as String? ?? '👤'),
+      senderAvatar: (dto['sender_avatar'] as String? ?? '👤'),
       type: dto['type'] as String? ?? 'TEXT',
       textContent: dto['text'] as String?,
       audioPath: dto['audio_path'] as String?,

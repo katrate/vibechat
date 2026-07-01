@@ -290,10 +290,13 @@ class ChatNotifier extends StateNotifier<ChatState> {
 
   // ── Send Text ─────────────────────────────────────────────────────────────
 
+  String get _myAvatar =>
+      _ref.read(currentUserProvider)?.avatar ?? '👤';
+
   Future<void> sendTextMessage(String text) async {
     final msg = VibeMessage(
       sender: 'Me',
-      senderAvatar: '👤',
+      senderAvatar: _myAvatar,
       type: 'TEXT',
       textContent: text,
       timestamp: DateTime.now().millisecondsSinceEpoch,

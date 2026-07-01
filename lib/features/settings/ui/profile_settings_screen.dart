@@ -1,8 +1,7 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../providers/profile_provider.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../../core/theme/app_colors.dart';
@@ -47,10 +46,26 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
     final picker = ImagePicker();
     final xFile = await picker.pickImage(source: ImageSource.gallery);
     if (xFile == null) return;
-    final dir = await getApplicationDocumentsDirectory();
-    final dest = '${dir.path}/custom_pfp_${DateTime.now().millisecondsSinceEpoch}.jpg';
-    await File(xFile.path).copy(dest);
-    setState(() => _selectedAvatar = dest);
+    final currentUser = ref.read(currentUserProvider);
+    if (currentUser == null) return;
+
+    try {
+      final bytes = await xFile.readAsBytes();
+      final path = '${currentUser.uid}/avatar.jpg';
+      await Supabase.instance.client.storage.from('avatars').uploadBinary(
+        path,
+        bytes,
+        fileOptions: const FileOptions(upsert: true, contentType: 'image/jpeg'),
+      );
+      final url = Supabase.instance.client.storage.from('avatars').getPublicUrl(path);
+      setState(() => _selectedAvatar = url);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Upload failed: $e'), backgroundColor: Colors.redAccent),
+        );
+      }
+    }
   }
 
   void _save() {
