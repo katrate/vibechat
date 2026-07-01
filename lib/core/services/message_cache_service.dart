@@ -11,6 +11,55 @@ import '../../../shared/models/message_model.dart';
 class MessageCacheService {
   static const _prefix = 'msg_cache_';
 
+  // ── Session cache (in-memory, survives navigation) ──────────────
+
+  static final Map<String, List<VibeMessage>> _sessionCache = {};
+  static final Map<String, int> _sessionLatestTs = {};
+
+  /// Returns cached messages for [key] from the in-memory session cache,
+  /// or null if not yet loaded this session.
+  static List<VibeMessage>? loadSession(String key) => _sessionCache[key];
+
+  /// Returns the latest timestamp for [key] from the in-memory cache.
+  static int? getSessionLatestTs(String key) => _sessionLatestTs[key];
+
+  /// Stores [messages] for [key] in the in-memory session cache.
+  static void saveSession(String key, List<VibeMessage> messages) {
+    _sessionCache[key] = List.from(messages);
+    if (messages.isNotEmpty) {
+      _sessionLatestTs[key] =
+          messages.map((m) => m.timestamp).reduce((a, b) => a > b ? a : b);
+    }
+  }
+
+  /// Updates (inserts or replaces) a single message in the session cache.
+  static void updateSession(String key, VibeMessage message) {
+    final existing = _sessionCache[key];
+    if (existing == null) return;
+    final updated = existing.map((m) => m.id == message.id ? message : m).toList();
+    saveSession(key, updated);
+  }
+
+  /// Removes a single message from the session cache by [msgId].
+  static void removeFromSession(String key, int msgId) {
+    final existing = _sessionCache[key];
+    if (existing == null) return;
+    final updated = existing.where((m) => m.id != msgId).toList();
+    saveSession(key, updated);
+  }
+
+  /// Removes an entire conversation from the session cache.
+  static void removeSession(String key) {
+    _sessionCache.remove(key);
+    _sessionLatestTs.remove(key);
+  }
+
+  /// Deletes all in-memory session cache — called on logout.
+  static void clearSessionCache() {
+    _sessionCache.clear();
+    _sessionLatestTs.clear();
+  }
+
   // ── Read ──────────────────────────────────────────────────────────────────
 
   /// Returns all cached messages for a conversation, or [] if none.

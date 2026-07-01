@@ -28,6 +28,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   final TextEditingController _textCtrl = TextEditingController();
   final ScrollController _scrollCtrl = ScrollController();
   bool _showStickerDrawer = false;
+  bool _autoScrolled = false;
 
   int? _editingMessageId;
   int? _replyingToMessageId;
@@ -64,17 +65,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   void _scrollToBottom() {
-    // Two post-frame callbacks: first lets Flutter insert the new bubble into
-    // the tree, second lets it measure the bubble so maxScrollExtent is correct.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_scrollCtrl.hasClients) {
-          _scrollCtrl.animateTo(
-            _scrollCtrl.position.maxScrollExtent,
-            duration: const Duration(milliseconds: 300),
-            curve: Curves.easeOut,
-          );
-        }
+        if (!_scrollCtrl.hasClients) return;
+        _scrollCtrl.jumpTo(_scrollCtrl.position.maxScrollExtent);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_scrollCtrl.hasClients) {
+            _scrollCtrl.jumpTo(_scrollCtrl.position.maxScrollExtent);
+          }
+        });
       });
     });
   }
@@ -268,7 +267,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final contact = chatState.selectedContact;
     final messages = chatState.messages;
 
-    // Auto-scroll when messages change
+    // Scroll to bottom on first load (messages may already be in state)
+    if (!_autoScrolled && chatState.messages.isNotEmpty) {
+      _autoScrolled = true;
+      _scrollToBottom();
+    }
+
+    // Auto-scroll when new messages arrive
     ref.listen<ChatState>(chatProvider, (prev, next) {
       if (prev?.messages.length != next.messages.length) {
         _scrollToBottom();

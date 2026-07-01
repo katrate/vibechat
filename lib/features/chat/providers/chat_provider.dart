@@ -135,6 +135,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
           return m;
         }).toList();
         state = state.copyWith(messages: updatedLocal);
+        _syncSessionFromState();
       }
     }
   }
@@ -190,6 +191,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
         return m;
       }).toList();
       state = state.copyWith(messages: updatedLocal);
+      _syncSessionFromState();
     });
   }
 
@@ -203,18 +205,27 @@ class ChatNotifier extends StateNotifier<ChatState> {
     if (currentUser == null) return;
 
     final contactUid = state.selectedContact.uid;
+    final convoKey = '${currentUser.uid}_$contactUid';
 
-    // ── 1. Show cache instantly ───────────────────────────────────────────
-    final cached = await MessageCacheService.load(currentUser.uid, contactUid);
-    if (cached.isNotEmpty && state.messages.isEmpty) {
-      state = state.copyWith(messages: cached);
+    // ── 1. Show from session cache (instant, no disk I/O) ────────────────
+    final sessionMsgs = MessageCacheService.loadSession(convoKey);
+    if (sessionMsgs != null) {
+      state = state.copyWith(messages: sessionMsgs);
+    } else {
+      // ── 2. First time this session — load from persistent cache ────────
+      final cached = await MessageCacheService.load(currentUser.uid, contactUid);
+      if (cached.isNotEmpty) {
+        state = state.copyWith(messages: cached);
+        MessageCacheService.saveSession(convoKey, cached);
+      }
     }
 
-    // ── 2. Delta-fetch from Supabase (only messages newer than last cached) ─
-    final latestTs = await MessageCacheService.latestTimestamp(currentUser.uid, contactUid);
+    // ── 3. Delta-fetch from Supabase (only messages newer than cached) ────
+    final latestTs = MessageCacheService.getSessionLatestTs(convoKey) ??
+        await MessageCacheService.latestTimestamp(currentUser.uid, contactUid);
+
     List<VibeMessage> fresh;
     if (latestTs != null) {
-      // Only fetch messages newer than what we already have
       final latestIso = DateTime.fromMillisecondsSinceEpoch(latestTs).toUtc().toIso8601String();
       final deletedIds = await _repo.getDeletedForMeIds();
       final rows = await Supabase.instance.client
@@ -228,18 +239,25 @@ class ChatNotifier extends StateNotifier<ChatState> {
           .map((dto) => _repo.dtoToMessage(dto, currentUser.uid))
           .toList();
     } else {
-      // No cache yet — full fetch
       fresh = await _repo.getConversation(state.selectedContact.name);
     }
 
-    // ── 3. Merge fresh into cache ─────────────────────────────────────────
+    // ── 4. Merge fresh into both caches ───────────────────────────────────
     if (fresh.isNotEmpty) {
       await MessageCacheService.merge(currentUser.uid, contactUid, fresh);
+
+      final existing = MessageCacheService.loadSession(convoKey) ?? [];
+      final Map<int, VibeMessage> byId = {for (final m in existing) m.id: m};
+      for (final m in fresh) {
+        if (m.id > 0) byId[m.id] = m;
+      }
+      final merged = byId.values.toList()
+        ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+      MessageCacheService.saveSession(convoKey, merged);
     }
 
-    // ── 4. Load merged result from cache and apply status-downgrade protection
-    final merged = await MessageCacheService.load(currentUser.uid, contactUid);
-    final updatedMessages = merged.map((dbMsg) {
+    // ── 5. Apply status-downgrade protection ──────────────────────────────
+    final allMessages = (MessageCacheService.loadSession(convoKey) ?? []).map((dbMsg) {
       final localMsg = state.messages
           .where((m) => m.id == dbMsg.id || (m.id == 0 && m.textContent == dbMsg.textContent))
           .firstOrNull;
@@ -251,7 +269,9 @@ class ChatNotifier extends StateNotifier<ChatState> {
       }
       return dbMsg;
     }).toList();
-    state = state.copyWith(messages: updatedMessages);
+
+    state = state.copyWith(messages: allMessages);
+    MessageCacheService.saveSession(convoKey, allMessages);
   }
 
   Future<void> refreshMessages() async => _loadMessages();
@@ -352,6 +372,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
     final updatedList = List<VibeMessage>.from(state.messages);
     updatedList[msgIndex] = updatedMsg;
     state = state.copyWith(messages: updatedList);
+    _syncSessionFromState();
     
     await _repo.updateMessage(updatedMsg);
   }
@@ -360,6 +381,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
     await _repo.hideMessageForMe(msgId);
     final updatedList = state.messages.where((m) => m.id != msgId).toList();
     state = state.copyWith(messages: updatedList);
+    _syncSessionFromState();
   }
 
   Future<void> deleteMessageForEveryone(int msgId) async {
@@ -368,6 +390,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
       await _repo.deleteMessage(msg);
       final updatedList = state.messages.where((m) => m.id != msgId).toList();
       state = state.copyWith(messages: updatedList);
+      _syncSessionFromState();
     }
   }
 
@@ -375,7 +398,6 @@ class ChatNotifier extends StateNotifier<ChatState> {
     final currentUser = _ref.read(currentUserProvider);
     final repo = _ref.read(friendRepositoryProvider);
 
-    // Find the VibeUser by uid via Supabase
     final parts = contact.name.split('#');
     if (parts.length == 2) {
       final results = await Supabase.instance.client
@@ -387,26 +409,17 @@ class ChatNotifier extends StateNotifier<ChatState> {
           
       if (results.isNotEmpty) {
         final user = VibeUser.fromSupabaseDto(results.first);
+        final contactUid = user.uid;
         await repo.unfriend(user, currentUser?.uid);
-      }
-    }
 
-    // Delete messages
-    if (currentUser != null) {
-      final parts = contact.name.split('#');
-      if (parts.length == 2) {
-        final results = await Supabase.instance.client
-            .from(kTableUsers)
-            .select('uid')
-            .eq('username', parts[0])
-            .eq('tag', parts[1])
-            .limit(1);
-            
-        if (results.isNotEmpty) {
+        if (currentUser != null) {
+          // Remove from session cache
+          MessageCacheService.removeSession('${currentUser.uid}_$contactUid');
+          // Delete messages from Supabase
           await Supabase.instance.client
               .from(kTableMessages)
               .delete()
-              .or('and(sender_uid.eq.${currentUser.uid},receiver_uid.eq.${results.first['uid']}),and(sender_uid.eq.${results.first['uid']},receiver_uid.eq.${currentUser.uid})');
+              .or('and(sender_uid.eq.${currentUser.uid},receiver_uid.eq.$contactUid),and(sender_uid.eq.$contactUid,receiver_uid.eq.${currentUser.uid})');
         }
       }
     }
@@ -426,6 +439,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
     if (currentUser == null) return;
     final contactUid = await _resolveContactUid(state.selectedContact.name);
     if (contactUid == null) return;
+    final convoKey = '${currentUser.uid}_$contactUid';
 
     final inserted = await _repo.sendToSupabase(
       senderUid: currentUser.uid,
@@ -435,14 +449,12 @@ class ChatNotifier extends StateNotifier<ChatState> {
     );
 
     if (inserted != null) {
-      // Immediately mark as delivered (DB accepted it).
       String initialStatus = 'delivered';
       final localMsg = state.messages
           .where((m) => m.timestamp == pendingMsg.timestamp)
           .firstOrNull;
       if (localMsg?.status == 'read') initialStatus = 'read';
 
-      // Persist status to DB
       try {
         await Supabase.instance.client
             .from(kTableMessages)
@@ -452,19 +464,32 @@ class ChatNotifier extends StateNotifier<ChatState> {
 
       final finalMsg = inserted.copyWith(status: initialStatus);
 
-      // Update local UI
       final updatedLocal = state.messages.map((m) {
         if (m.timestamp == pendingMsg.timestamp) return finalMsg;
         return m;
       }).toList();
       state = state.copyWith(messages: updatedLocal);
 
-      // Write to cache
+      // Write to persistent cache
       await MessageCacheService.merge(
         currentUser.uid, contactUid, [finalMsg]);
+      // Write to session cache
+      MessageCacheService.updateSession(convoKey, finalMsg);
     }
   }
   
+  /// Copies current [state.messages] into the in-memory session cache.
+  void _syncSessionFromState() {
+    final currentUser = _ref.read(currentUserProvider);
+    if (currentUser == null) return;
+    final contactUid = state.selectedContact.uid;
+    if (contactUid.isEmpty) return;
+    MessageCacheService.saveSession(
+      '${currentUser.uid}_$contactUid',
+      state.messages,
+    );
+  }
+
   Future<String?> _resolveContactUid(String displayName) async {
     final parts = displayName.split('#');
     if (parts.length != 2) return null;
@@ -477,10 +502,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
     return results.isNotEmpty ? results.first['uid'] as String? : null;
   }
 
-  @override
-  void dispose() {
-    super.dispose();
-  }
+
 }
 
 final chatProvider = StateNotifierProvider<ChatNotifier, ChatState>(

@@ -78,7 +78,8 @@ class AuthNotifier extends AsyncNotifier<VibeUser?> {
   Future<void> logout() async {
     const storage = FlutterSecureStorage(aOptions: AndroidOptions(encryptedSharedPreferences: true));
     await storage.delete(key: 'last_logged_in_email');
-    await MessageCacheService.clearAll();       // ← wipe local message cache
+    await MessageCacheService.clearAll();       // ← wipe persistent cache
+    MessageCacheService.clearSessionCache();   // ← wipe in-memory session cache
     await Supabase.instance.client.auth.signOut();
     state = const AsyncData(null);
 
