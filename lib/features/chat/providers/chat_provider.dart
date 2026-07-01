@@ -63,6 +63,9 @@ class ChatNotifier extends StateNotifier<ChatState> {
     final receiverUid = record['receiver_uid'] as String?;
     final senderUid = record['sender_uid'] as String?;
 
+    // Skip our own messages — already handled by _insertAndSync
+    if (senderUid == currentUser.uid) return;
+
     if (receiverUid == currentUser.uid || senderUid == currentUser.uid) {
       final contactUid = await _resolveContactUid(state.selectedContact.name);
 
@@ -70,10 +73,8 @@ class ChatNotifier extends StateNotifier<ChatState> {
         await _loadMessages();
 
         if (senderUid == contactUid && receiverUid == currentUser.uid) {
-          // Message received from the person we are currently chatting with
           final msgId = record['id'] as int;
           
-          // Broadcast 'delivered' first for visual progression
           _ref.read(realtimeSyncProvider).sendBroadcastStatus(msgId, 'delivered', contactUid, record['text'], record['created_at']);
           
           Future.delayed(const Duration(milliseconds: 300), () async {
@@ -84,14 +85,10 @@ class ChatNotifier extends StateNotifier<ChatState> {
                   .from(kTableMessages)
                   .update({'status': 'read'})
                   .eq('id', msgId);
-            } catch (_) {
-              // Ignore RLS errors
-            }
+            } catch (_) {}
           });
         }
       } else if (receiverUid == currentUser.uid) {
-        // Message received from someone else, we are not in chat with them right now.
-        // Broadcast 'delivered' back to them.
         final msgId = record['id'] as int;
         _ref.read(realtimeSyncProvider).sendBroadcastStatus(msgId, 'delivered', senderUid!, record['text'], record['created_at']);
       }
@@ -99,6 +96,21 @@ class ChatNotifier extends StateNotifier<ChatState> {
   }
 
   void handleUpdatedMessage(Map<String, dynamic> record) async {
+    final currentUser = _ref.read(currentUserProvider);
+    if (currentUser == null) return;
+
+    final senderUid = record['sender_uid'] as String?;
+
+    // Skip updates to our own messages — the local state is already correct
+    // after _insertAndSync's status update flow.
+    if (senderUid == currentUser.uid) {
+      final remoteStatus = record['status'] as String?;
+      if (remoteStatus != null) {
+        final existing = state.messages.where((m) => m.id == (record['id'] as int?)).firstOrNull;
+        if (existing != null && existing.status == remoteStatus) return;
+      }
+    }
+
     await _loadMessages();
   }
 
