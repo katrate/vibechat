@@ -220,15 +220,17 @@ class ChatNotifier extends StateNotifier<ChatState> {
     final convoKey = '${currentUser.uid}_$contactUid';
 
     // ── 1. Show from session cache (instant, no disk I/O) ────────────────
+    final deletedIds = await _repo.getDeletedForMeIds();
     final sessionMsgs = MessageCacheService.loadSession(convoKey);
     if (sessionMsgs != null) {
-      state = state.copyWith(messages: sessionMsgs);
+      state = state.copyWith(messages: sessionMsgs.where((m) => !deletedIds.contains(m.id)).toList());
     } else {
       // ── 2. First time this session — load from persistent cache ────────
       final cached = await MessageCacheService.load(currentUser.uid, contactUid);
       if (cached.isNotEmpty) {
-        state = state.copyWith(messages: cached);
-        MessageCacheService.saveSession(convoKey, cached);
+        final filtered = cached.where((m) => !deletedIds.contains(m.id)).toList();
+        state = state.copyWith(messages: filtered);
+        MessageCacheService.saveSession(convoKey, filtered);
       }
     }
 
@@ -251,7 +253,19 @@ class ChatNotifier extends StateNotifier<ChatState> {
           .map((dto) => _repo.dtoToMessage(dto, currentUser.uid))
           .toList();
     } else {
-      fresh = await _repo.getConversation(state.selectedContact.name);
+      // First-time load: fetch last 2 days only
+      final cutoffIso = DateTime.now().subtract(const Duration(days: 2)).toUtc().toIso8601String();
+      final deletedIds = await _repo.getDeletedForMeIds();
+      final rows = await Supabase.instance.client
+          .from(kTableMessages)
+          .select()
+          .or('and(sender_uid.eq.${currentUser.uid},receiver_uid.eq.$contactUid),and(sender_uid.eq.$contactUid,receiver_uid.eq.${currentUser.uid})')
+          .gte('created_at', cutoffIso)
+          .order('created_at', ascending: true);
+      fresh = rows
+          .where((dto) => !deletedIds.contains(dto['id']))
+          .map((dto) => _repo.dtoToMessage(dto, currentUser.uid))
+          .toList();
     }
 
     // ── 4. Merge fresh into both caches ───────────────────────────────────
@@ -288,6 +302,44 @@ class ChatNotifier extends StateNotifier<ChatState> {
 
   Future<void> refreshMessages() async => _loadMessages();
 
+  /// Fetches older messages (2-day chunks) when user scrolls to the top.
+  /// Prepends them to the current list and updates session cache only.
+  Future<void> loadMoreMessages() async {
+    if (state.selectedContact.name.isEmpty) return;
+    final currentUser = _ref.read(currentUserProvider);
+    if (currentUser == null) return;
+    if (state.messages.isEmpty) return;
+
+    final contactUid = state.selectedContact.uid;
+    final oldestTs = state.messages.first.timestamp;
+    final cutoffTs = oldestTs - const Duration(days: 2).inMilliseconds;
+    if (cutoffTs <= 0) return;
+
+    final oldestIso = DateTime.fromMillisecondsSinceEpoch(oldestTs).toUtc().toIso8601String();
+    final cutoffIso = DateTime.fromMillisecondsSinceEpoch(cutoffTs).toUtc().toIso8601String();
+
+    try {
+      final deletedIds = await _repo.getDeletedForMeIds();
+      final rows = await Supabase.instance.client
+          .from(kTableMessages)
+          .select()
+          .or('and(sender_uid.eq.${currentUser.uid},receiver_uid.eq.$contactUid),and(sender_uid.eq.$contactUid,receiver_uid.eq.${currentUser.uid})')
+          .gte('created_at', cutoffIso)
+          .lt('created_at', oldestIso)
+          .order('created_at', ascending: true);
+
+      final older = rows
+          .where((dto) => !deletedIds.contains(dto['id']))
+          .map((dto) => _repo.dtoToMessage(dto, currentUser.uid))
+          .toList();
+
+      if (older.isNotEmpty) {
+        state = state.copyWith(messages: [...older, ...state.messages]);
+        _syncSessionFromState();
+      }
+    } catch (_) {}
+  }
+
   // ── Send Text ─────────────────────────────────────────────────────────────
 
   String get _myAvatar =>
@@ -312,7 +364,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
   Future<void> sendSticker(String stickerName, {String? replyPrefix}) async {
     final msg = VibeMessage(
       sender: 'Me',
-      senderAvatar: '👤',
+      senderAvatar: _myAvatar,
       type: 'STICKER',
       stickerName: stickerName,
       textContent: '${replyPrefix ?? ''}Sent Sticker',
@@ -344,7 +396,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
 
     final msg = VibeMessage(
       sender: 'Me',
-      senderAvatar: '👤',
+      senderAvatar: _myAvatar,
       type: 'VOICE',
       audioPath: result.audioPath,
       audioDurationMs: result.durationMs,
@@ -360,20 +412,41 @@ class ChatNotifier extends StateNotifier<ChatState> {
     await _ref.read(audioProvider.notifier).stopRecording();
   }
 
+  // ── Send Image ────────────────────────────────────────────────────────────
+
+  Future<void> sendImage(String mediaUrl) async {
+    final msg = VibeMessage(
+      sender: 'Me',
+      senderAvatar: _myAvatar,
+      type: 'IMAGE',
+      textContent: mediaUrl,
+      timestamp: DateTime.now().millisecondsSinceEpoch,
+      status: 'pending',
+    );
+    state = state.copyWith(messages: [...state.messages, msg]);
+    await _insertAndSync(msg);
+  }
+
   // ── Clear / Unfriend ─────────────────────────────────────────────────────
 
   Future<void> clearHistory() async {
-    await _repo.clearExpired();
-    final current = state.messages;
+    final currentUser = _ref.read(currentUserProvider);
+    if (currentUser == null) return;
+    final contactUid = state.selectedContact.uid;
+    final convoKey = '${currentUser.uid}_$contactUid';
+
     final idsToHide = <int>[];
-    for (final msg in current) {
+    for (final msg in state.messages) {
       if (msg.isMe || msg.textContent != state.selectedContact.welcomeMessage) {
-        if (msg.id > 0) {
-          idsToHide.add(msg.id);
-        }
+        if (msg.id > 0) idsToHide.add(msg.id);
       }
     }
     await _repo.hideMessagesForMe(idsToHide);
+
+    // Wipe both caches so deleted messages don't reappear
+    MessageCacheService.removeSession(convoKey);
+    await MessageCacheService.removeConversation(currentUser.uid, contactUid);
+
     await _loadMessages();
   }
 

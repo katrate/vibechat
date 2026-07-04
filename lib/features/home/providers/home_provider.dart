@@ -115,16 +115,19 @@ class FriendRepository {
     if (query.trim().isEmpty) return [];
     try {
       final clean = query.trim();
-      final filter = clean.startsWith('#')
-          ? 'tag.eq.${clean.replaceFirst('#', '')}'
-          : 'username.ilike.*$clean*,tag.eq.$clean';
-          
+      if (clean.length > 50) return [];
+
+      final sanitized = clean.replaceAll(RegExp(r'[^a-zA-Z0-9_#*]'), '');
+      if (sanitized.isEmpty) return [];
+
       final results = await _supabase
           .from(kTableUsers)
           .select()
-          .or(filter)
+          .or(sanitized.startsWith('#')
+              ? 'tag.eq.${sanitized.replaceFirst('#', '')}'
+              : 'username.ilike.*$sanitized*,tag.eq.$sanitized')
           .limit(20);
-          
+
       return results
           .map(VibeUser.fromSupabaseDto)
           .where((u) => u.uid != myUid)
@@ -182,6 +185,20 @@ class FriendRepository {
           .from(kTableFriends)
           .delete()
           .or('and(sender_uid.eq.$myUid,receiver_uid.eq.${target.uid}),and(sender_uid.eq.${target.uid},receiver_uid.eq.$myUid)');
+    }
+  }
+
+  Future<bool> cancelFriendRequest(VibeUser target, String myUid) async {
+    try {
+      await _supabase
+          .from(kTableFriends)
+          .delete()
+          .eq('sender_uid', myUid)
+          .eq('receiver_uid', target.uid)
+          .eq('status', 'PENDING');
+      return true;
+    } catch (_) {
+      return false;
     }
   }
 

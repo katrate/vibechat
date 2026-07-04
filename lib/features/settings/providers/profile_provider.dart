@@ -2,6 +2,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../../core/constants/app_constants.dart';
+import '../../../core/security/password_validator.dart';
+import '../../../core/security/input_sanitizer.dart';
 import '../../../core/services/logger_service.dart';
 
 /// State for profile settings screen.
@@ -42,8 +44,9 @@ class ProfileNotifier extends StateNotifier<ProfileState> {
     required String newAvatar,
     String? newPassword,
   }) async {
-    if (newUsername.trim().isEmpty) {
-      state = state.copyWith(error: 'Username cannot be empty fr!');
+    final usernameError = InputSanitizer.validateUsername(newUsername.trim());
+    if (usernameError != null) {
+      state = state.copyWith(error: usernameError);
       return;
     }
 
@@ -56,13 +59,23 @@ class ProfileNotifier extends StateNotifier<ProfileState> {
         return;
       }
 
+      if (newPassword != null && newPassword.isNotEmpty) {
+        final pwError = PasswordValidator.validate(newPassword);
+        if (pwError != null) {
+          state = state.copyWith(isLoading: false, error: pwError);
+          return;
+        }
+        final repo = _ref.read(authRepositoryProvider);
+        await repo.updatePassword(uid: currentUser.uid, newPassword: newPassword);
+      }
+
+      final sanitizedUsername = InputSanitizer.sanitizeUsername(newUsername.trim());
       final updatedUser = currentUser.copyWith(
-        username: newUsername.trim(),
+        username: sanitizedUsername,
         bio: newBio.trim(),
         avatar: newAvatar,
       );
 
-      // Update Supabase
       await Supabase.instance.client
           .from(kTableUsers)
           .update({
@@ -72,12 +85,13 @@ class ProfileNotifier extends StateNotifier<ProfileState> {
           })
           .eq('uid', currentUser.uid);
 
-      // Update auth state
       _ref.read(authStateProvider.notifier).updateUser(updatedUser);
 
       state = state.copyWith(
         isLoading: false,
-        successMessage: 'Profile updated successfully! 💅🔥',
+        successMessage: newPassword != null && newPassword.isNotEmpty
+            ? 'Profile & password updated! 💅🔥'
+            : 'Profile updated successfully! 💅🔥',
       );
 
       LoggerService.i('ProfileNotifier', 'Profile updated: ${updatedUser.fullDisplayName}');

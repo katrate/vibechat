@@ -14,6 +14,7 @@ class VibeMessage {
     this.textContent,
     required this.timestamp,
     this.status = 'sent',
+    this.groupId,
   });
 
   /// Auto-incremented local ID.
@@ -25,7 +26,7 @@ class VibeMessage {
   /// Emoji or file path.
   final String senderAvatar;
 
-  /// "VOICE" | "STICKER" | "TEXT"
+  /// "VOICE" | "STICKER" | "TEXT" | "IMAGE" | "VIDEO" | "AUDIO"
   final String type;
 
   /// File path (real) or "mock://..." for simulated clips.
@@ -49,7 +50,12 @@ class VibeMessage {
   /// Message status: 'sending', 'sent', 'delivered', 'read'
   final String status;
 
+  /// Group ID if this is a group message (null for 1-on-1)
+  final int? groupId;
+
   bool get isMe => sender == 'Me';
+  
+  bool get isGroupMessage => groupId != null;
 
   /// Returns waveform floats for drawing — provides defaults if empty.
   List<double> getWaveformFloats() {
@@ -66,7 +72,7 @@ class VibeMessage {
     }
   }
 
-  static final _replyRegex = RegExp(r'^__REPLY:(\d+):([^:]+):(.*?)__\n(.*)$', dotAll: true);
+  static final _replyRegex = RegExp(r'^__REPLY:(\d+):([^:\n]{1,100}):(.{0,500}?)__\n(.*)$', dotAll: true);
 
   bool hasReply() => _replyRegex.hasMatch(textContent ?? '');
 
@@ -102,6 +108,7 @@ class VibeMessage {
     String? textContent,
     int? timestamp,
     String? status,
+    int? groupId,
   }) {
     return VibeMessage(
       id: id ?? this.id,
@@ -115,6 +122,7 @@ class VibeMessage {
       textContent: textContent ?? this.textContent,
       timestamp: timestamp ?? this.timestamp,
       status: status ?? this.status,
+      groupId: groupId ?? this.groupId,
     );
   }
 
@@ -127,7 +135,7 @@ class VibeMessage {
         'sender_uid': senderUid,
         'receiver_uid': receiverUid,
         'sender_name': senderName,
-        'sender_avatar': senderAvatar,
+        'sender_avatar': '👤',
         'type': type,
         'text': textContent,
         'audio_path': audioPath,
@@ -135,6 +143,7 @@ class VibeMessage {
         'waveform_data': waveformData,
         'sticker_name': stickerName,
         'status': status,
+        'group_id': groupId,
       };
 
   /// Serializes to a local cache map (JSON-safe).
@@ -150,6 +159,7 @@ class VibeMessage {
         'textContent': textContent,
         'timestamp': timestamp,
         'status': status,
+        'groupId': groupId,
       };
 
   /// Deserializes from a local cache map.
@@ -166,6 +176,7 @@ class VibeMessage {
       textContent: map['textContent'] as String?,
       timestamp: (map['timestamp'] as num?)?.toInt() ?? 0,
       status: map['status'] as String? ?? 'sent',
+      groupId: (map['groupId'] as num?)?.toInt(),
     );
   }
 

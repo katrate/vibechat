@@ -45,13 +45,16 @@ class _FriendRequestsScreenState extends ConsumerState<FriendRequestsScreen> {
                     onTap: () => Navigator.of(context).pop(),
                   ),
                   const SizedBox(width: 12),
-                  const Text(
-                    'FRIEND REQUESTS',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w900,
-                      fontSize: 22,
-                      color: Colors.white,
-                      shadows: [Shadow(color: AppColors.electricPurple, blurRadius: 8)],
+                  Flexible(
+                    child: const Text(
+                      'FRIEND REQUESTS',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 22,
+                        color: Colors.white,
+                        shadows: [Shadow(color: AppColors.electricPurple, blurRadius: 8)],
+                      ),
                     ),
                   ),
                 ],
@@ -227,13 +230,16 @@ class _CircleBtn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
       onTap: onTap,
       child: Container(
         width: 36,
         height: 36,
         decoration: const BoxDecoration(color: Color(0xFF1E293B), shape: BoxShape.circle),
         child: Icon(icon, color: iconColor, size: 18),
+      ),
       ),
     );
   }
@@ -264,7 +270,9 @@ class _ActionChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
       onTap: onTap,
       child: Container(
         decoration: BoxDecoration(
@@ -273,6 +281,7 @@ class _ActionChip extends StatelessWidget {
         ),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         child: Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: color)),
+      ),
       ),
     );
   }

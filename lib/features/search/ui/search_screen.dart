@@ -46,13 +46,16 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                     onTap: () => Navigator.of(context).pop(),
                   ),
                   const SizedBox(width: 12),
-                  const Text(
-                    'FIND FRIENDS',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w900,
-                      fontSize: 22,
-                      color: Colors.white,
-                      shadows: [Shadow(color: AppColors.electricPurple, blurRadius: 8)],
+                  Flexible(
+                    child: const Text(
+                      'FIND FRIENDS',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 22,
+                        color: Colors.white,
+                        shadows: [Shadow(color: AppColors.electricPurple, blurRadius: 8)],
+                      ),
                     ),
                   ),
                 ],
@@ -102,6 +105,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                             onSendRequest: () => notifier.sendFriendRequest(user),
                             onAccept: () => notifier.acceptFriendRequest(user),
                             onDecline: () => notifier.rejectFriendRequest(user),
+                            onCancelRequest: () => notifier.cancelFriendRequest(user),
                           )),
                   ],
                 ),
@@ -160,11 +164,13 @@ class _SearchResultCard extends StatelessWidget {
     required this.onSendRequest,
     this.onAccept,
     this.onDecline,
+    this.onCancelRequest,
   });
   final VibeUser user;
   final VoidCallback onSendRequest;
   final VoidCallback? onAccept;
   final VoidCallback? onDecline;
+  final VoidCallback? onCancelRequest;
 
   @override
   Widget build(BuildContext context) {
@@ -199,6 +205,7 @@ class _SearchResultCard extends StatelessWidget {
               onSend: onSendRequest,
               onAccept: onAccept,
               onDecline: onDecline,
+              onCancel: onCancelRequest,
             ),
           ],
         ),
@@ -213,11 +220,13 @@ class _StatusBadge extends StatelessWidget {
     required this.onSend,
     this.onAccept,
     this.onDecline,
+    this.onCancel,
   });
   final String status;
   final VoidCallback onSend;
   final VoidCallback? onAccept;
   final VoidCallback? onDecline;
+  final VoidCallback? onCancel;
 
   @override
   Widget build(BuildContext context) {
@@ -239,18 +248,27 @@ class _StatusBadge extends StatelessWidget {
           ],
         );
       case 'SENT':
-        return Container(
-          decoration: BoxDecoration(
-            color: const Color(0xFF1E2235),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Colors.grey),
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          child: const Text('SENT ⏳',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey)),
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              decoration: BoxDecoration(
+                color: const Color(0xFF1E2235),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.grey),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: const Text('SENT ⏳',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey)),
+            ),
+            const SizedBox(width: 4),
+            _ActionChip(label: 'Cancel ✕', color: Colors.redAccent, onTap: onCancel ?? () {}),
+          ],
         );
       default:
-        return GestureDetector(
+        return MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
           onTap: onSend,
           child: Container(
             decoration: BoxDecoration(color: AppColors.electricPurple, borderRadius: BorderRadius.circular(12)),
@@ -258,6 +276,7 @@ class _StatusBadge extends StatelessWidget {
             child: const Text('VIBE ⚡',
                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.white)),
           ),
+        ),
         );
     }
   }
@@ -271,13 +290,16 @@ class _CircleBtn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
       onTap: onTap,
       child: Container(
         width: 36,
         height: 36,
         decoration: const BoxDecoration(color: Color(0xFF1E293B), shape: BoxShape.circle),
         child: Icon(icon, color: iconColor, size: 18),
+      ),
       ),
     );
   }
@@ -308,7 +330,9 @@ class _ActionChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
       onTap: onTap,
       child: Container(
         decoration: BoxDecoration(
@@ -317,6 +341,7 @@ class _ActionChip extends StatelessWidget {
         ),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         child: Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: color)),
+      ),
       ),
     );
   }

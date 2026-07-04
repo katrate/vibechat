@@ -4,6 +4,7 @@ import '../constants/app_constants.dart';
 import '../../features/auth/providers/auth_provider.dart';
 import '../../features/chat/providers/chat_provider.dart';
 import '../../features/home/providers/unread_provider.dart';
+import '../../features/home/providers/group_unread_provider.dart';
 
 final realtimeSyncProvider = Provider<RealtimeSyncService>((ref) {
   final service = RealtimeSyncService(ref);
@@ -47,6 +48,7 @@ class RealtimeSyncService {
               if (payload.eventType == PostgresChangeEvent.insert) {
                 _ref.read(chatProvider.notifier).handleNewMessage(payload.newRecord);
                 _ref.read(unreadCountsProvider.notifier).handleIncomingMessage(payload.newRecord);
+                _ref.read(groupUnreadCountsProvider.notifier).handleIncomingMessage(payload.newRecord);
               } else if (payload.eventType == PostgresChangeEvent.update) {
                 _ref.read(chatProvider.notifier).handleUpdatedMessage(payload.newRecord);
               } else if (payload.eventType == PostgresChangeEvent.delete) {

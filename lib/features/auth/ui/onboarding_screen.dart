@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 import '../providers/auth_provider.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/router/app_router.dart';
+import '../../../core/security/password_validator.dart';
+import '../../../core/security/input_sanitizer.dart';
 import '../../../shared/widgets/loading_indicator.dart';
 
 /// Auth screen — sign-in / sign-up toggle.
@@ -31,12 +33,29 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 
   void _submit() {
     final email = _emailCtrl.text.trim();
-    final pass = _passwordCtrl.text.trim();
+    final pass = _passwordCtrl.text;
     if (email.isEmpty || pass.isEmpty) return;
 
     if (_isSignUp) {
       final username = _usernameCtrl.text.trim();
       if (username.isEmpty) return;
+
+      final emailError = InputSanitizer.validateEmail(email);
+      if (emailError != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(emailError), backgroundColor: AppColors.cyberPink),
+        );
+        return;
+      }
+
+      final pwError = PasswordValidator.validate(pass);
+      if (pwError != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(pwError), backgroundColor: AppColors.cyberPink),
+        );
+        return;
+      }
+
       ref.read(authStateProvider.notifier).signUp(
             email: email,
             username: username,
@@ -185,7 +204,9 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                 ),
 
               // ── CTA Button ────────────────────────────────────────────
-              SizedBox(
+              MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: SizedBox(
                 width: double.infinity,
                 height: 52,
                 child: ElevatedButton(
@@ -211,6 +232,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                         ),
                 ),
               ),
+              ),
             ],
           ),
         ),
@@ -235,7 +257,9 @@ class _TabButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Expanded(
-      child: GestureDetector(
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
         onTap: onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
@@ -252,6 +276,7 @@ class _TabButton extends StatelessWidget {
               fontSize: 13,
             ),
           ),
+        ),
         ),
       ),
     );

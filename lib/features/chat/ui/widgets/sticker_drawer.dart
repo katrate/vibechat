@@ -108,7 +108,9 @@ class _StickerDrawerState extends State<StickerDrawer> {
                 runSpacing: 10,
                 children: filteredStickers.map((sticker) {
                   final color = _stickerColor(sticker);
-                  return GestureDetector(
+                  return MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
                     onTap: () => widget.onStickerSelected(sticker),
                     child: Container(
                       decoration: BoxDecoration(
@@ -126,9 +128,10 @@ class _StickerDrawerState extends State<StickerDrawer> {
                           shadows: [Shadow(color: color, blurRadius: 4)],
                         ),
                       ),
+                      ),
                     ),
-                  );
-                }).toList(),
+                    );
+                  }).toList(),
               ),
             ),
           ),

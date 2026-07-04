@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../shared/models/contact_model.dart';
+import '../../../../shared/widgets/vibe_avatar.dart';
 
 /// Shown when no messages exist yet with a contact.
 /// Mirrors Android [OnboardingPlaceholder] composable.
@@ -45,13 +46,13 @@ class OnboardingPlaceholder extends StatelessWidget {
                     ),
                   ],
                 ),
-                child: Center(
-                  child: Text(contact.avatar, style: const TextStyle(fontSize: 40)),
-                ),
+                child: ClipOval(child: VibeAvatar(avatar: contact.avatar, size: 72, fontSize: 36)),
               ),
               const SizedBox(height: 16),
               Text(
                 'Talking to ${contact.name.split(' ').first}',
+                overflow: TextOverflow.ellipsis,
+                maxLines: 1,
                 style: const TextStyle(
                   fontWeight: FontWeight.w900,
                   fontSize: 18,

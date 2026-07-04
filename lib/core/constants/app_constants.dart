@@ -39,4 +39,9 @@ const kMaxRecordDurationSec = 120;
 const kTableUsers = 'vibe_users';
 const kTableFriends = 'vibe_friends';
 const kTableMessages = 'vibe_messages';
+const kTableChatGroups = 'vibe_chat_groups';
+const kTableGroupMembers = 'vibe_group_members';
+const kTableGroupMessageStatus = 'vibe_group_message_status';
+const kTableStatuses = 'vibe_statuses';
+const kTableStatusViews = 'vibe_status_views';
 

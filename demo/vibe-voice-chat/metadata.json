@@ -1,6 +1,0 @@
-{
-  "name": "Vibe Voice Chat",
-  "description": "A GenZ voice and audio-first ephemeral chat app featuring real-time waveforms, interactive emoji stickers, and an ultra-fun AI chat partner.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}

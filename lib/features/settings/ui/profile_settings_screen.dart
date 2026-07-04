@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
@@ -49,20 +50,29 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
     final currentUser = ref.read(currentUserProvider);
     if (currentUser == null) return;
 
+    final bytes = await xFile.readAsBytes();
+
+    // Try uploading to Supabase Storage first
     try {
-      final bytes = await xFile.readAsBytes();
-      final path = '${currentUser.uid}/avatar.jpg';
+      final storagePath = '${currentUser.uid}/avatar.jpg';
       await Supabase.instance.client.storage.from('avatars').uploadBinary(
-        path,
+        storagePath,
         bytes,
         fileOptions: const FileOptions(upsert: true, contentType: 'image/jpeg'),
       );
-      final url = Supabase.instance.client.storage.from('avatars').getPublicUrl(path);
-      setState(() => _selectedAvatar = url);
-    } catch (e) {
+      final url = Supabase.instance.client.storage.from('avatars').getPublicUrl(storagePath);
+      if (mounted) setState(() => _selectedAvatar = url);
+      return;
+    } catch (_) {
+      // Fall back to data URI (works on all platforms, no bucket needed)
+      final b64 = base64Encode(bytes);
+      if (mounted) setState(() => _selectedAvatar = 'data:image/jpeg;base64,$b64');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Upload failed: $e'), backgroundColor: Colors.redAccent),
+          const SnackBar(
+            content: Text('Photo saved inline. Create avatars bucket in Supabase dashboard for uploaded avatars.'),
+            backgroundColor: Colors.orangeAccent,
+          ),
         );
       }
     }
@@ -117,13 +127,16 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                     onTap: () => Navigator.of(context).pop(),
                   ),
                   const SizedBox(width: 16),
-                  const Text(
-                    'MY PROFILE SETTINGS',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w900,
-                      fontSize: 20,
-                      color: Colors.white,
-                      shadows: [Shadow(color: AppColors.electricPurple, blurRadius: 8)],
+                  Flexible(
+                    child: const Text(
+                      'MY PROFILE SETTINGS',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 20,
+                        color: Colors.white,
+                        shadows: [Shadow(color: AppColors.electricPurple, blurRadius: 8)],
+                      ),
                     ),
                   ),
                 ],
@@ -321,7 +334,9 @@ class _EmojiGrid extends StatelessWidget {
       runSpacing: 6,
       children: options.map((emoji) {
         final isSelected = selected == emoji;
-        return GestureDetector(
+        return MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
           onTap: () => onSelect(emoji),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 150),
@@ -336,6 +351,7 @@ class _EmojiGrid extends StatelessWidget {
             ),
             child: Center(child: Text(emoji, style: const TextStyle(fontSize: 18))),
           ),
+        ),
         );
       }).toList(),
     );
@@ -350,13 +366,16 @@ class _CircleBtn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
       onTap: onTap,
       child: Container(
         width: 44,
         height: 44,
         decoration: const BoxDecoration(color: Color(0xFF1E293B), shape: BoxShape.circle),
         child: Icon(icon, color: color, size: 20),
+      ),
       ),
     );
   }

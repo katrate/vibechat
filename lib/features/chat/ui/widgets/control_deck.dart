@@ -12,6 +12,7 @@ class ControlDeck extends StatelessWidget {
     required this.textController,
     required this.onSendText,
     required this.onToggleStickerDrawer,
+    required this.onPickImage,
     required this.onRecordStart,
     required this.onRecordEnd,
     required this.liveAmplitudes,
@@ -24,6 +25,7 @@ class ControlDeck extends StatelessWidget {
   final TextEditingController textController;
   final VoidCallback onSendText;
   final VoidCallback onToggleStickerDrawer;
+  final VoidCallback onPickImage;
   final VoidCallback onRecordStart;
   final VoidCallback onRecordEnd;
   final List<double> liveAmplitudes;
@@ -46,7 +48,9 @@ class ControlDeck extends StatelessWidget {
     return Row(
       children: [
         // ── Cancel Button ───────────────────────────────────────────
-        GestureDetector(
+        MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
           onTap: onCancelRecord,
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -56,6 +60,7 @@ class ControlDeck extends StatelessWidget {
             ),
             child: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 24),
           ),
+        ),
         ),
         const SizedBox(width: 10),
 
@@ -102,7 +107,9 @@ class ControlDeck extends StatelessWidget {
         const SizedBox(width: 10),
 
         // ── Send Button ──────────────────────────────────────────────
-        GestureDetector(
+        MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
           onTap: onRecordEnd,
           child: Container(
             width: 52,
@@ -114,6 +121,7 @@ class ControlDeck extends StatelessWidget {
             child: const Icon(Icons.send, color: Colors.black, size: 24),
           ),
         ),
+        ),
       ],
     );
   }
@@ -122,7 +130,9 @@ class ControlDeck extends StatelessWidget {
     return Row(
       children: [
         // ── Sticker Button ───────────────────────────────────────
-        GestureDetector(
+        MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
           onTap: onToggleStickerDrawer,
           child: Container(
             width: 44,
@@ -133,6 +143,25 @@ class ControlDeck extends StatelessWidget {
             ),
             child: const Icon(Icons.add_reaction, color: Colors.white, size: 22),
           ),
+        ),
+        ),
+        const SizedBox(width: 6),
+
+        // ── Gallery Button ───────────────────────────────────────
+        MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+          onTap: onPickImage,
+          child: Container(
+            width: 44,
+            height: 44,
+            decoration: const BoxDecoration(
+              color: Color(0xFF1E293B),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(Icons.photo_library_outlined, color: Colors.white, size: 22),
+          ),
+        ),
         ),
         const SizedBox(width: 10),
 
@@ -169,7 +198,9 @@ class ControlDeck extends StatelessWidget {
         const SizedBox(width: 10),
 
         // ── Mic Button ───────────────────────────────────────────
-        GestureDetector(
+        MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
           onTap: onRecordStart,
           child: Container(
             width: 52,
@@ -180,6 +211,7 @@ class ControlDeck extends StatelessWidget {
             ),
             child: const Icon(Icons.mic, color: Colors.black, size: 24),
           ),
+        ),
         ),
       ],
     );

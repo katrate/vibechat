@@ -5,10 +5,16 @@ import '../../features/auth/providers/auth_provider.dart';
 import '../../features/auth/ui/splash_screen.dart';
 import '../../features/auth/ui/onboarding_screen.dart';
 import '../../features/home/ui/home_screen.dart';
+import '../../features/home/ui/app_shell.dart';
 import '../../features/chat/ui/chat_screen.dart';
 import '../../features/search/ui/search_screen.dart';
 import '../../features/search/ui/friend_requests_screen.dart';
 import '../../features/settings/ui/profile_settings_screen.dart';
+import '../../features/chat/ui/widgets/group/create_group_screen.dart';
+import '../../features/chat/ui/widgets/group/group_chat_screen.dart';
+import '../../features/status/ui/status_create_screen.dart';
+import '../../features/status/ui/status_viewer_screen.dart';
+import '../../shared/models/status_model.dart';
 
 /// Route names for type-safe navigation.
 abstract final class AppRoutes {
@@ -19,6 +25,10 @@ abstract final class AppRoutes {
   static const search = '/search';
   static const friendRequests = '/friend-requests';
   static const profileSettings = '/settings/profile';
+  static const createGroup = '/create-group';
+  static const groupChat = '/group-chat';
+  static const statusCreate = '/status-create';
+  static const statusViewer = '/status-viewer';
 }
 
 /// Provides the [GoRouter] instance to the widget tree.
@@ -52,10 +62,40 @@ final routerProvider = Provider<GoRouter>((ref) {
         name: 'onboarding',
         builder: (context, state) => const OnboardingScreen(),
       ),
+
+      // ── Persistent Shell (Bottom Nav) for main screens ──────────────
+      StatefulShellRoute.indexedStack(
+        builder: (context, state, navigationShell) =>
+            AppShell(navigationShell: navigationShell),
+        branches: [
+          // Tab 0 — Chats (Home)
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: AppRoutes.home,
+                name: 'home',
+                builder: (context, state) => const HomeScreen(),
+              ),
+            ],
+          ),
+          // Tab 1 — Search
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: AppRoutes.search,
+                name: 'search',
+                builder: (context, state) => const SearchScreen(),
+              ),
+            ],
+          ),
+        ],
+      ),
+
+      // ── Full-screen routes (no bottom nav) ──────────────────────────
       GoRoute(
-        path: AppRoutes.home,
-        name: 'home',
-        builder: (context, state) => const HomeScreen(),
+        path: AppRoutes.profileSettings,
+        name: 'profileSettings',
+        builder: (context, state) => const ProfileSettingsScreen(),
       ),
       GoRoute(
         path: AppRoutes.chat,
@@ -63,19 +103,35 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const ChatScreen(),
       ),
       GoRoute(
-        path: AppRoutes.search,
-        name: 'search',
-        builder: (context, state) => const SearchScreen(),
-      ),
-      GoRoute(
         path: AppRoutes.friendRequests,
         name: 'friendRequests',
         builder: (context, state) => const FriendRequestsScreen(),
       ),
       GoRoute(
-        path: AppRoutes.profileSettings,
-        name: 'profileSettings',
-        builder: (context, state) => const ProfileSettingsScreen(),
+        path: AppRoutes.createGroup,
+        name: 'createGroup',
+        builder: (context, state) => const CreateGroupScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.groupChat,
+        name: 'groupChat',
+        builder: (context, state) => const GroupChatScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.statusCreate,
+        name: 'statusCreate',
+        builder: (context, state) => const StatusCreateScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.statusViewer,
+        name: 'statusViewer',
+        builder: (context, state) {
+          final extra = state.extra as Map<String, dynamic>;
+          return StatusViewerScreen(
+            statuses: extra['statuses'] as List<StatusModel>,
+            initialIndex: extra['initialIndex'] as int,
+          );
+        },
       ),
     ],
     errorBuilder: (context, state) => Scaffold(

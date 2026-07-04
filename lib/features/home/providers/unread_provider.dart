@@ -76,32 +76,52 @@ class UnreadCountsNotifier extends StateNotifier<Map<String, int>> {
     if (currentUser == null) return;
 
     try {
+      // Fetch unread messages (server-side filtered).
+      // Uses .or() to handle BOTH non-NULL statuses AND NULL (old messages
+      // that predate the status tracking feature).
+      // In PostgREST: or=(status.neq.read,status.is.null) →
+      // SQL: WHERE (status != 'read' OR status IS NULL)
       final msgs = await Supabase.instance.client
           .from(kTableMessages)
           .select('sender_uid')
           .eq('receiver_uid', currentUser.uid)
-          .neq('status', 'read');
+          .or('status.neq.read,status.is.null');
 
+      if (msgs.isEmpty) return; // nothing to update
+
+      // Count unread messages per sender
       final countsBySenderId = <String, int>{};
       for (final m in msgs) {
         final sid = m['sender_uid'] as String;
         countsBySenderId[sid] = (countsBySenderId[sid] ?? 0) + 1;
       }
 
-      final Map<String, int> finalCounts = {};
+      // Batch-fetch all sender username/tags in ONE query (fixes N+1)
+      final allUids = countsBySenderId.keys.toList();
+      final users = allUids.isNotEmpty
+          ? await Supabase.instance.client
+              .from(kTableUsers)
+              .select('uid, username, tag')
+              .inFilter('uid', allUids)
+          : [];
+
+      // Build a lookup: uid -> "username#tag"
+      final nameLookup = <String, String>{};
+      for (final u in users) {
+        nameLookup[u['uid'] as String] =
+            '${u['username']}#${u['tag']}';
+      }
+
+      // Map sender IDs to display names
+      final finalCounts = <String, int>{};
       for (final entry in countsBySenderId.entries) {
-        final results = await Supabase.instance.client
-            .from(kTableUsers)
-            .select('username,tag')
-            .eq('uid', entry.key)
-            .limit(1);
-        if (results.isNotEmpty) {
-          final cname = '${results.first['username']}#${results.first['tag']}';
-          finalCounts[cname] = entry.value;
-        }
+        final name = nameLookup[entry.key];
+        if (name != null) finalCounts[name] = entry.value;
       }
 
       state = finalCounts;
-    } catch (_) {}
+    } catch (_) {
+      // Silently fail — counts will build up via Realtime as messages arrive
+    }
   }
 }

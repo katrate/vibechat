@@ -1,6 +1,7 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/constants/app_constants.dart';
+import '../../../core/security/input_sanitizer.dart';
 import '../../../core/services/logger_service.dart';
 import '../../../shared/models/message_model.dart';
 
@@ -16,6 +17,10 @@ class MessageRepository {
 
     final currentUser = await _getCurrentUserUid();
     if (currentUser == null) return [];
+
+    if (!InputSanitizer.isSafeForFilter(currentUser) || !InputSanitizer.isSafeForFilter(contact)) {
+      return [];
+    }
 
     final deletedIds = await getDeletedForMeIds();
     final rows = await _supabase
@@ -33,6 +38,8 @@ class MessageRepository {
   Future<List<VibeMessage>> getAllMessages() async {
     final currentUser = await _getCurrentUserUid();
     if (currentUser == null) return [];
+
+    if (!InputSanitizer.isSafeForFilter(currentUser)) return [];
     
     final deletedIds = await getDeletedForMeIds();
     final rows = await _supabase

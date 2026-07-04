@@ -7,9 +7,16 @@ import '../../../shared/models/message_model.dart';
 /// Key format: `msg_cache_{myUid}_{contactUid}`
 /// Each value is a JSON-encoded list of message DTOs.
 ///
+/// Only messages within the last 2 days are kept in persistent storage.
+/// Older messages are evicted on save. The in-memory session cache
+/// retains all messages loaded during the current session.
+///
 /// The cache is cleared entirely on logout via [clearAll].
 class MessageCacheService {
   static const _prefix = 'msg_cache_';
+
+  /// Messages older than this are evicted from persistent storage.
+  static const _maxAge = Duration(days: 2);
 
   // ── Session cache (in-memory, survives navigation) ──────────────
 
@@ -58,6 +65,12 @@ class MessageCacheService {
   static void clearSessionCache() {
     _sessionCache.clear();
     _sessionLatestTs.clear();
+  }
+
+  /// Filters out messages older than [_maxAge].
+  static List<VibeMessage> _withinAge(List<VibeMessage> msgs) {
+    final cutoff = DateTime.now().subtract(_maxAge).millisecondsSinceEpoch;
+    return msgs.where((m) => m.timestamp >= cutoff).toList();
   }
 
   // ── Read ──────────────────────────────────────────────────────────────────
@@ -111,7 +124,9 @@ class MessageCacheService {
     final merged = byId.values.toList()
       ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
 
-    final encoded = jsonEncode(merged.map((m) => m.toCacheDto()).toList());
+    // Keep only last 2 days in persistent storage
+    final pruned = _withinAge(merged);
+    final encoded = jsonEncode(pruned.map((m) => m.toCacheDto()).toList());
     await prefs.setString(key, encoded);
   }
 
@@ -142,6 +157,12 @@ class MessageCacheService {
 
   // ── Clear ─────────────────────────────────────────────────────────────────
 
+  /// Deletes the persistent cache for a specific conversation.
+  static Future<void> removeConversation(String myUid, String contactUid) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_buildKey(myUid, contactUid));
+  }
+
   /// Deletes ALL cached messages — called on logout.
   static Future<void> clearAll() async {
     final prefs = await SharedPreferences.getInstance();
@@ -163,7 +184,8 @@ class MessageCacheService {
   ) async {
     final prefs = await SharedPreferences.getInstance();
     final key = _buildKey(myUid, contactUid);
-    final encoded = jsonEncode(msgs.map((m) => m.toCacheDto()).toList());
+    final pruned = _withinAge(msgs);
+    final encoded = jsonEncode(pruned.map((m) => m.toCacheDto()).toList());
     await prefs.setString(key, encoded);
   }
 }

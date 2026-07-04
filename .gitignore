@@ -35,6 +35,8 @@ migrate_working_dir/
 
 .env
 
+demo/
+
 # Symbolication related
 app.*.symbols
 

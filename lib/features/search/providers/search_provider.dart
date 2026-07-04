@@ -178,6 +178,22 @@ class SearchNotifier extends StateNotifier<SearchState> {
     await loadRequests();
     _ref.invalidate(incomingRequestsProvider);
   }
+
+  Future<void> cancelFriendRequest(VibeUser target) async {
+    final currentUser = _ref.read(currentUserProvider);
+    if (currentUser == null) return;
+    final repo = _ref.read(friendRepositoryProvider);
+    final ok = await repo.cancelFriendRequest(target, currentUser.uid);
+    if (!ok) {
+      LoggerService.e('SearchNotifier', 'cancelFriendRequest failed for ${target.uid}');
+    }
+    final updated = state.results.map((u) {
+      return u.uid == target.uid ? u.copyWith(friendStatus: 'NONE') : u;
+    }).toList();
+    state = state.copyWith(results: updated);
+    await loadRequests();
+    _ref.invalidate(contactsProvider);
+  }
 }
 
 final searchProvider = StateNotifierProvider<SearchNotifier, SearchState>(

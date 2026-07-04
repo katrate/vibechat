@@ -1,114 +1,163 @@
-import 'dart:math';
-import 'package:uuid/uuid.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../../../core/services/logger_service.dart';
 import '../../../core/constants/app_constants.dart';
+import '../../../core/security/nonce_service.dart';
+import '../../../core/security/password_validator.dart';
+import '../../../core/security/input_sanitizer.dart';
 import '../../../shared/models/user_model.dart';
 
-/// Repository for all authentication operations.
 class AuthRepository {
   AuthRepository();
 
   final _supabase = Supabase.instance.client;
-  final _uuid = const Uuid();
+  final _storage = const FlutterSecureStorage(aOptions: AndroidOptions(encryptedSharedPreferences: true));
 
-  static String _generateTag() {
-    const chars = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-    final rng = Random();
-    return List.generate(4, (_) => chars[rng.nextInt(chars.length)]).join();
-  }
-
-  static String _pickDefaultAvatar() {
-    const options = ['👾', '🦋', '🍄', '🐉', '🪐', '🔥', '🎧', '🦄'];
-    return options[Random().nextInt(options.length)];
-  }
-
-  /// Signs up
   Future<VibeUser> signUp({
     required String email,
     required String username,
     required String password,
   }) async {
-    final tag = _generateTag();
-    final uid = _uuid.v4();
-    final avatar = _pickDefaultAvatar();
+    final emailError = InputSanitizer.validateEmail(email);
+    if (emailError != null) throw Exception(emailError);
 
-    var localUser = VibeUser(
-      uid: uid,
-      username: username,
-      tag: tag,
-      email: email,
-      avatar: avatar,
-      bio: kDefaultBio,
-    );
+    final usernameError = InputSanitizer.validateUsername(username);
+    if (usernameError != null) throw Exception(usernameError);
 
-    final response = await _supabase.auth.signUp(
-      email: email,
-      password: password,
-      data: {
-        'username': username,
-        'tag': tag,
-        'avatar': avatar,
-        'bio': kDefaultBio,
-      },
-    );
+    final passwordError = PasswordValidator.validate(password);
+    if (passwordError != null) throw Exception(passwordError);
 
-    if (response.user != null) {
-      final userMap = response.user!;
-      final meta = userMap.userMetadata;
-      localUser = VibeUser(
-        uid: userMap.id,
-        username: meta?['username'] as String? ?? username,
-        tag: meta?['tag'] as String? ?? tag,
-        email: email,
-        avatar: meta?['avatar'] as String? ?? avatar,
-        bio: meta?['bio'] as String? ?? kDefaultBio,
+    final nonce = NonceService.generateNonce();
+    final timestamp = NonceService.timestamp();
+
+    try {
+      final response = await _supabase.functions.invoke(
+        'auth-signup',
+        method: HttpMethod.post,
+        body: {
+          'email': email.trim().toLowerCase(),
+          'password': password,
+          'username': InputSanitizer.sanitizeUsername(username.trim()),
+          'nonce': nonce,
+          'timestamp': timestamp,
+        },
       );
 
-      // Upsert profile to vibe_users table
-      await _supabase.from(kTableUsers).upsert(localUser.toSupabaseDto());
+      final data = response.data as Map<String, dynamic>;
+      final userData = data['user'] as Map<String, dynamic>;
+      final sessionData = data['session'] as Map<String, dynamic>?;
+
+      final user = VibeUser(
+        uid: userData['uid'] as String,
+        username: userData['username'] as String? ?? username,
+        tag: userData['tag'] as String? ?? '0000',
+        email: email,
+        avatar: userData['avatar'] as String? ?? '👾',
+        bio: userData['bio'] as String? ?? kDefaultBio,
+      );
+
+      await _storage.write(key: 'last_logged_in_email', value: email.trim().toLowerCase());
+
+      if (sessionData != null) {
+        await _supabase.auth.setSession(
+          sessionData['refresh_token'] as String,
+          accessToken: sessionData['access_token'] as String,
+        );
+      }
+
+      LoggerService.i('AuthRepository', 'User signed up via Edge Function: ${user.fullDisplayName}');
+      return user;
+    } on FunctionException catch (e) {
+      throw Exception(e.details?.toString() ?? e.reasonPhrase ?? 'Sign up failed');
     }
-    
-    const storage = FlutterSecureStorage(aOptions: AndroidOptions(encryptedSharedPreferences: true));
-    await storage.write(key: 'last_logged_in_email', value: email);
-    
-    LoggerService.i('AuthRepository', 'User signed up in Supabase: ${localUser.fullDisplayName}');
-    return localUser;
   }
 
-  /// Signs in
   Future<VibeUser?> signIn({
     required String email,
     required String password,
   }) async {
-    final response = await _supabase.auth.signInWithPassword(email: email, password: password);
-    if (response.user != null) {
-      final userMap = response.user!;
-      final meta = userMap.userMetadata;
-      final user = VibeUser(
-        uid: userMap.id,
-        username: meta?['username'] as String? ?? email.split('@').first,
-        tag: meta?['tag'] as String? ?? _generateTag(),
-        email: email,
-        avatar: meta?['avatar'] as String? ?? kDefaultAvatar,
-        bio: meta?['bio'] as String? ?? 'Active Vibing! ⚡ fr fr.',
+    final emailError = InputSanitizer.validateEmail(email);
+    if (emailError != null) throw Exception(emailError);
+
+    if (password.isEmpty) throw Exception('Password cannot be empty');
+    if (password.length > 1024) throw Exception('Password too long');
+
+    final nonce = NonceService.generateNonce();
+    final timestamp = NonceService.timestamp();
+
+    try {
+      final response = await _supabase.functions.invoke(
+        'auth-signin',
+        method: HttpMethod.post,
+        body: {
+          'email': email.trim().toLowerCase(),
+          'password': password,
+          'nonce': nonce,
+          'timestamp': timestamp,
+        },
       );
-      
-      // Sync profile to Supabase
-      await _supabase.from(kTableUsers).upsert(user.toSupabaseDto());
-      
-      const storage = FlutterSecureStorage(aOptions: AndroidOptions(encryptedSharedPreferences: true));
-      await storage.write(key: 'last_logged_in_email', value: email);
-      
-      LoggerService.i('AuthRepository', 'Supabase sign-in success');
+
+      final data = response.data as Map<String, dynamic>;
+      final userData = data['user'] as Map<String, dynamic>;
+      final sessionData = data['session'] as Map<String, dynamic>?;
+
+      if (sessionData != null) {
+        await _supabase.auth.setSession(
+          sessionData['refresh_token'] as String,
+          accessToken: sessionData['access_token'] as String,
+        );
+      }
+
+      await _storage.write(key: 'last_logged_in_email', value: email.trim().toLowerCase());
+
+      final user = VibeUser(
+        uid: userData['uid'] as String,
+        username: userData['username'] as String? ?? email.split('@').first,
+        tag: userData['tag'] as String? ?? '0000',
+        email: email.trim().toLowerCase(),
+        avatar: userData['avatar'] as String? ?? kDefaultAvatar,
+        bio: userData['bio'] as String? ?? 'Active Vibing! ⚡ fr fr.',
+      );
+
+      LoggerService.i('AuthRepository', 'Sign-in via Edge Function success');
       return user;
+    } on FunctionException catch (e) {
+      throw Exception(e.details?.toString() ?? e.reasonPhrase ?? 'Sign in failed');
     }
-    
-    throw Exception('Failed to parse Supabase sign-in response.');
   }
 
-  /// Seeds Supabase with discoverable users if empty.
+  Future<void> updatePassword({
+    required String uid,
+    required String newPassword,
+  }) async {
+    final passwordError = PasswordValidator.validate(newPassword);
+    if (passwordError != null) throw Exception(passwordError);
+
+    final nonce = NonceService.generateNonce();
+    final timestamp = NonceService.timestamp();
+
+    final session = _supabase.auth.currentSession;
+    if (session == null) throw Exception('Not authenticated');
+
+    try {
+      await _supabase.functions.invoke(
+        'auth-update-password',
+        method: HttpMethod.post,
+        body: {
+          'uid': uid,
+          'newPassword': newPassword,
+          'nonce': nonce,
+          'timestamp': timestamp,
+        },
+        headers: {'Authorization': 'Bearer ${session.accessToken}'},
+      );
+
+      LoggerService.i('AuthRepository', 'Password updated via Edge Function');
+    } on FunctionException catch (e) {
+      throw Exception(e.details?.toString() ?? e.reasonPhrase ?? 'Password update failed');
+    }
+  }
+
   Future<void> seedSearchableUsers() async {
     try {
       final existing = await _supabase.from(kTableUsers).select().limit(1);
