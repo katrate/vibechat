@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'package:universal_io/io.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../data/group_repository.dart';
 import '../../auth/providers/auth_provider.dart';
@@ -34,7 +36,8 @@ class GroupChatState {
     this.members = const [],
     this.messages = const [],
     this.isLoading = false,
-    this.groupStatuses = const {}, // messageId → 'pending'|'sent'|'delivered'|'read'
+    this.groupStatuses = const {},
+    this.typingUsers = const {},
   });
 
   final VibeGroup? selectedGroup;
@@ -42,6 +45,7 @@ class GroupChatState {
   final List<VibeMessage> messages;
   final bool isLoading;
   final Map<int, String> groupStatuses;
+  final Map<String, String> typingUsers; // uid → username
 
   GroupChatState copyWith({
     VibeGroup? selectedGroup,
@@ -49,6 +53,7 @@ class GroupChatState {
     List<VibeMessage>? messages,
     bool? isLoading,
     Map<int, String>? groupStatuses,
+    Map<String, String>? typingUsers,
   }) {
     return GroupChatState(
       selectedGroup: selectedGroup ?? this.selectedGroup,
@@ -56,6 +61,7 @@ class GroupChatState {
       messages: messages ?? this.messages,
       isLoading: isLoading ?? this.isLoading,
       groupStatuses: groupStatuses ?? this.groupStatuses,
+      typingUsers: typingUsers ?? this.typingUsers,
     );
   }
 }
@@ -74,6 +80,7 @@ class GroupChatNotifier extends StateNotifier<GroupChatState> {
 
   final Ref _ref;
   RealtimeChannel? _channel;
+  final Map<String, Timer> _typingTimers = {};
 
   GroupRepository get _repo => _ref.read(groupRepositoryProvider);
 
@@ -129,6 +136,49 @@ class GroupChatNotifier extends StateNotifier<GroupChatState> {
             }
           },
         )
+        .onBroadcast(
+          event: 'group_typing',
+          callback: (payload) {
+            final myUid = _ref.read(currentUserProvider)?.uid;
+            final group = state.selectedGroup;
+            final senderUid = payload['sender_uid'] as String?;
+            final senderName = payload['sender_name'] as String? ?? 'Unknown';
+            final groupId = payload['group_id'] as int?;
+            final isTyping = payload['is_typing'] as bool? ?? false;
+
+            if (myUid == null || group == null || senderUid == null ||
+                groupId == null) return;
+            if (senderUid == myUid) return;
+            if (groupId != group.id) return;
+
+            _typingTimers[senderUid]?.cancel();
+
+            if (isTyping) {
+              state = state.copyWith(
+                typingUsers: {
+                  ...state.typingUsers,
+                  senderUid: senderName,
+                },
+              );
+              _typingTimers[senderUid] =
+                  Timer(const Duration(seconds: 4), () {
+                if (state.typingUsers.containsKey(senderUid)) {
+                  final updated = Map<String, String>.from(state.typingUsers);
+                  updated.remove(senderUid);
+                  state = state.copyWith(typingUsers: updated);
+                }
+                _typingTimers.remove(senderUid);
+              });
+            } else {
+              if (state.typingUsers.containsKey(senderUid)) {
+                final updated = Map<String, String>.from(state.typingUsers);
+                updated.remove(senderUid);
+                state = state.copyWith(typingUsers: updated);
+              }
+              _typingTimers.remove(senderUid);
+            }
+          },
+        )
         .subscribe();
   }
 
@@ -168,17 +218,26 @@ class GroupChatNotifier extends StateNotifier<GroupChatState> {
 
     final cacheKey = _groupCacheKey(group.id);
     final String myUid = currentUser.uid;
+    final deletedGroupIds = await _getDeletedGroupIds();
 
     // ── 1. Show from session cache (instant, no disk I/O) ────────────────
     final sessionMsgs = MessageCacheService.loadSession(cacheKey);
     if (sessionMsgs != null) {
-      state = state.copyWith(messages: sessionMsgs, isLoading: false);
+      state = state.copyWith(
+        messages: sessionMsgs
+            .where((m) => !deletedGroupIds.contains(m.id))
+            .toList(),
+        isLoading: false,
+      );
     } else {
       // ── 2. First time this session — load from persistent cache ────────
       final cached = await MessageCacheService.load(myUid, 'group_${group.id}');
       if (cached.isNotEmpty) {
-        state = state.copyWith(messages: cached, isLoading: false);
-        MessageCacheService.saveSession(cacheKey, cached);
+        final filtered = cached
+            .where((m) => !deletedGroupIds.contains(m.id))
+            .toList();
+        state = state.copyWith(messages: filtered, isLoading: false);
+        MessageCacheService.saveSession(cacheKey, filtered);
       }
     }
 
@@ -200,6 +259,7 @@ class GroupChatNotifier extends StateNotifier<GroupChatState> {
 
         if (freshRows.isNotEmpty) {
           final fresh = freshRows
+              .where((dto) => !deletedGroupIds.contains(dto['id']))
               .map((dto) => _dtoToMessage(dto, myUid))
               .toList();
 
@@ -226,6 +286,7 @@ class GroupChatNotifier extends StateNotifier<GroupChatState> {
       try {
         final rows = await _repo.getGroupMessages(group.id);
         final messages = rows
+            .where((dto) => !deletedGroupIds.contains(dto['id']))
             .map((dto) => _dtoToMessage(dto, myUid))
             .toList();
 
@@ -355,6 +416,40 @@ class GroupChatNotifier extends StateNotifier<GroupChatState> {
     await _insertAndSync(msg);
   }
 
+  // ── Group Typing (broadcast via existing channel) ─────────────────────────
+
+  void onUserTyping() {
+    final user = _ref.read(currentUserProvider);
+    final group = state.selectedGroup;
+    if (user == null || group == null) return;
+
+    _channel?.sendBroadcastMessage(
+      event: 'group_typing',
+      payload: {
+        'sender_uid': user.uid,
+        'sender_name': user.username,
+        'group_id': group.id,
+        'is_typing': true,
+      },
+    );
+  }
+
+  void onUserStoppedTyping() {
+    final user = _ref.read(currentUserProvider);
+    final group = state.selectedGroup;
+    if (user == null || group == null) return;
+
+    _channel?.sendBroadcastMessage(
+      event: 'group_typing',
+      payload: {
+        'sender_uid': user.uid,
+        'sender_name': user.username,
+        'group_id': group.id,
+        'is_typing': false,
+      },
+    );
+  }
+
   Future<void> recordPress() async {
     await _ref.read(audioProvider.notifier).startRecording();
   }
@@ -363,11 +458,40 @@ class GroupChatNotifier extends StateNotifier<GroupChatState> {
     final result = await _ref.read(audioProvider.notifier).stopRecording();
     if (result == null) return;
 
+    // Upload audio to Supabase Storage so it's accessible across devices
+    // and survives restart (local temp file paths don't persist).
+    String audioPath = result.audioPath;
+    if (!audioPath.startsWith('mock://')) {
+      try {
+        await Supabase.instance.client.storage.createBucket('chat_media');
+      } catch (_) {}
+      try {
+        final file = File(audioPath);
+        if (await file.exists()) {
+          final bytes = await file.readAsBytes();
+          final storagePath = 'voice_clips/${DateTime.now().millisecondsSinceEpoch}.m4a';
+          await Supabase.instance.client.storage.from('chat_media').uploadBinary(
+            storagePath,
+            bytes,
+            fileOptions: const FileOptions(
+              upsert: true,
+              contentType: 'audio/mp4',
+            ),
+          );
+          audioPath = Supabase.instance.client.storage
+              .from('chat_media')
+              .getPublicUrl(storagePath);
+        }
+      } catch (e) {
+        LoggerService.e('GroupChatNotifier', 'audio upload failed', e);
+      }
+    }
+
     final msg = VibeMessage(
       sender: 'Me',
       senderAvatar: _myAvatar,
       type: 'VOICE',
-      audioPath: result.audioPath,
+      audioPath: audioPath,
       audioDurationMs: result.durationMs,
       waveformData: result.waveformData,
       textContent: '${replyPrefix ?? ''}vibe recording',
@@ -375,6 +499,7 @@ class GroupChatNotifier extends StateNotifier<GroupChatState> {
       status: 'pending',
       groupId: state.selectedGroup?.id,
     );
+    state = state.copyWith(messages: [...state.messages, msg]);
     await _insertAndSync(msg);
   }
 
@@ -441,9 +566,23 @@ class GroupChatNotifier extends StateNotifier<GroupChatState> {
         // Update caches
         await MessageCacheService.merge(currentUser.uid, 'group_${group.id}', [finalMsg]);
         _syncSessionFromState();
+      } else {
+        LoggerService.e('GroupChatNotifier', '_insertAndSync returned empty response');
+        // Mark the pending message as failed so the UI shows a failed state
+        final updatedLocal = state.messages.map((m) {
+          if (m.timestamp == pendingMsg.timestamp) return m.copyWith(status: 'failed');
+          return m;
+        }).toList();
+        state = state.copyWith(messages: updatedLocal);
       }
     } catch (e) {
       LoggerService.e('GroupChatNotifier', '_insertAndSync error', e);
+      // Mark the pending message as failed
+      final updatedLocal = state.messages.map((m) {
+        if (m.timestamp == pendingMsg.timestamp) return m.copyWith(status: 'failed');
+        return m;
+      }).toList();
+      state = state.copyWith(messages: updatedLocal);
     }
   }
 
@@ -579,8 +718,13 @@ class GroupChatNotifier extends StateNotifier<GroupChatState> {
   }
 
   Future<void> deleteMessageForMe(int msgId) async {
+    // Persist the deletion so it survives restart
+    await _hideGroupMessageForMe(msgId);
+    // Remove from persistent cache
+    await _removeFromGroupCache(msgId);
     final updatedList = state.messages.where((m) => m.id != msgId).toList();
     state = state.copyWith(messages: updatedList);
+    _syncSessionFromState();
   }
 
   Future<void> deleteMessageForEveryone(int msgId) async {
@@ -590,8 +734,44 @@ class GroupChatNotifier extends StateNotifier<GroupChatState> {
           .delete()
           .eq('id', msgId);
     } catch (_) {}
+    // Also persist locally so it doesn't reappear from cache after restart
+    await _hideGroupMessageForMe(msgId);
+    await _removeFromGroupCache(msgId);
     final updatedList = state.messages.where((m) => m.id != msgId).toList();
     state = state.copyWith(messages: updatedList);
+    _syncSessionFromState();
+  }
+
+  // ── Group Delete Persistence ──────────────────────────────────────────────
+
+  static const _storage = FlutterSecureStorage(
+    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+  );
+
+  Future<Set<int>> _getDeletedGroupIds() async {
+    final group = state.selectedGroup;
+    if (group == null) return {};
+    final str = await _storage.read(key: 'deleted_group_${group.id}_ids');
+    if (str == null || str.isEmpty) return {};
+    return str.split(',').map((e) => int.tryParse(e)).whereType<int>().toSet();
+  }
+
+  Future<void> _hideGroupMessageForMe(int msgId) async {
+    final deleted = await _getDeletedGroupIds();
+    deleted.add(msgId);
+    await _storage.write(
+      key: 'deleted_group_${state.selectedGroup?.id}_ids',
+      value: deleted.join(','),
+    );
+  }
+
+  Future<void> _removeFromGroupCache(int msgId) async {
+    final currentUser = _ref.read(currentUserProvider);
+    final group = state.selectedGroup;
+    if (currentUser == null || group == null) return;
+    await MessageCacheService.removeOne(
+      currentUser.uid, 'group_${group.id}', msgId,
+    );
   }
 
   // ── Audio Playback ───────────────────────────────────────────────────────
@@ -604,6 +784,10 @@ class GroupChatNotifier extends StateNotifier<GroupChatState> {
 
   @override
   void dispose() {
+    for (final t in _typingTimers.values) {
+      t.cancel();
+    }
+    _typingTimers.clear();
     _channel?.unsubscribe();
     super.dispose();
   }

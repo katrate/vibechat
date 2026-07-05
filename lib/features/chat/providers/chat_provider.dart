@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:universal_io/io.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../data/message_repository.dart';
@@ -8,6 +9,7 @@ import '../../home/providers/home_provider.dart';
 import '../../home/providers/unread_provider.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/services/message_cache_service.dart';
+import '../../../core/services/logger_service.dart';
 import '../../../shared/models/contact_model.dart';
 import '../../../shared/models/message_model.dart';
 import '../../../shared/models/user_model.dart';
@@ -394,17 +396,47 @@ class ChatNotifier extends StateNotifier<ChatState> {
     final result = await _ref.read(audioProvider.notifier).stopRecording();
     if (result == null) return;
 
+    // Upload audio to Supabase Storage so it's accessible across devices
+    // and survives restart (local temp file paths don't persist).
+    String audioPath = result.audioPath;
+    if (!audioPath.startsWith('mock://')) {
+      try {
+        await Supabase.instance.client.storage.createBucket('chat_media');
+      } catch (_) {}
+      try {
+        final file = File(audioPath);
+        if (await file.exists()) {
+          final bytes = await file.readAsBytes();
+          final storagePath = 'voice_clips/${DateTime.now().millisecondsSinceEpoch}.m4a';
+          await Supabase.instance.client.storage.from('chat_media').uploadBinary(
+            storagePath,
+            bytes,
+            fileOptions: const FileOptions(
+              upsert: true,
+              contentType: 'audio/mp4',
+            ),
+          );
+          audioPath = Supabase.instance.client.storage
+              .from('chat_media')
+              .getPublicUrl(storagePath);
+        }
+      } catch (e) {
+        LoggerService.e('ChatNotifier', 'audio upload failed', e);
+      }
+    }
+
     final msg = VibeMessage(
       sender: 'Me',
       senderAvatar: _myAvatar,
       type: 'VOICE',
-      audioPath: result.audioPath,
+      audioPath: audioPath,
       audioDurationMs: result.durationMs,
       waveformData: result.waveformData,
       textContent: '${replyPrefix ?? ''}vibe recording',
       timestamp: DateTime.now().millisecondsSinceEpoch,
       status: 'pending',
     );
+    state = state.copyWith(messages: [...state.messages, msg]);
     await _insertAndSync(msg);
   }
 
@@ -443,9 +475,13 @@ class ChatNotifier extends StateNotifier<ChatState> {
     }
     await _repo.hideMessagesForMe(idsToHide);
 
-    // Wipe both caches so deleted messages don't reappear
+    // Remove hidden messages from persistent cache individually
+    for (final id in idsToHide) {
+      await MessageCacheService.removeOne(currentUser.uid, contactUid, id);
+    }
+
+    // Wipe session cache
     MessageCacheService.removeSession(convoKey);
-    await MessageCacheService.removeConversation(currentUser.uid, contactUid);
 
     await _loadMessages();
   }
@@ -467,6 +503,8 @@ class ChatNotifier extends StateNotifier<ChatState> {
 
   Future<void> deleteMessageForMe(int msgId) async {
     await _repo.hideMessageForMe(msgId);
+    // Remove from persistent cache so it doesn't survive restart
+    await _removeFromPersistentCache(msgId);
     final updatedList = state.messages.where((m) => m.id != msgId).toList();
     state = state.copyWith(messages: updatedList);
     _syncSessionFromState();
@@ -476,6 +514,10 @@ class ChatNotifier extends StateNotifier<ChatState> {
     final msg = state.messages.where((m) => m.id == msgId).firstOrNull;
     if (msg != null && msg.id > 0) {
       await _repo.deleteMessage(msg);
+      // Also add to deleted_for_me_ids and remove from persistent cache
+      // so the message doesn't reappear from cache after restart
+      await _repo.hideMessageForMe(msgId);
+      await _removeFromPersistentCache(msgId);
       final updatedList = state.messages.where((m) => m.id != msgId).toList();
       state = state.copyWith(messages: updatedList);
       _syncSessionFromState();
@@ -566,6 +608,15 @@ class ChatNotifier extends StateNotifier<ChatState> {
     }
   }
   
+  /// Removes a single message from the persistent (SharedPreferences) cache.
+  Future<void> _removeFromPersistentCache(int msgId) async {
+    final currentUser = _ref.read(currentUserProvider);
+    if (currentUser == null) return;
+    final contactUid = state.selectedContact.uid;
+    if (contactUid.isEmpty) return;
+    await MessageCacheService.removeOne(currentUser.uid, contactUid, msgId);
+  }
+
   /// Copies current [state.messages] into the in-memory session cache.
   void _syncSessionFromState() {
     final currentUser = _ref.read(currentUserProvider);

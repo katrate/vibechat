@@ -8,6 +8,19 @@ class StatusRepository {
 
   final _supabase = Supabase.instance.client;
 
+  // Local cache of viewed status IDs — needed because the Supabase RLS policy
+  // for vibe_status_views SELECT only allows viewing views for your own
+  // statuses. For friend statuses, markAsViewed inserts successfully but
+  // the subsequent read is blocked, so we track it here instead.
+  static final Set<int> _locallyViewedIds = {};
+
+  /// Mark statuses as viewed in the local cache immediately (no DB call).
+  /// Used by the home screen to grey out the status ring right when the user
+  /// taps it, before the viewer even opens.
+  static void markStatusesViewedLocally(Set<int> statusIds) {
+    _locallyViewedIds.addAll(statusIds);
+  }
+
   Future<List<StatusModel>> getFriendStatuses(String myUid) async {
     try {
       final friendIds = await _supabase
@@ -53,8 +66,11 @@ class StatusRepository {
 
       return rows.map((r) {
         final id = (r['id'] as num).toInt();
+        // Also check local cache since RLS blocks reading views for friend statuses
+        final isViewedFromDb = viewedIds.contains(id);
+        final isViewedLocally = _locallyViewedIds.contains(id);
         return StatusModel.fromSupabaseDto(r).copyWith(
-          viewed: viewedIds.contains(id),
+          viewed: isViewedFromDb || isViewedLocally,
           viewCount: countMap[id] ?? 0,
         );
       }).toList();
@@ -68,17 +84,33 @@ class StatusRepository {
     try {
       final rows = await _supabase
           .from(kTableStatuses)
-          .select('''
-            *,
-            view_count: vibe_status_views(count)
-          ''')
+          .select()
           .eq('user_id', myUid)
           .gte('expires_at', DateTime.now().toUtc().toIso8601String())
           .order('created_at', ascending: false);
 
-      return rows.map((r) => StatusModel.fromSupabaseDto(r).copyWith(
-        viewCount: (r['view_count'] as Map?)?.values.first ?? 0,
-      )).toList();
+      if (rows.isEmpty) return [];
+
+      // Manually count views like getFriendStatuses does, avoids fragile
+      // PostgREST subquery that can silently fail without error.
+      final statusIds = rows.map((r) => (r['id'] as num).toInt()).toList();
+      final allViews = await _supabase
+          .from(kTableStatusViews)
+          .select()
+          .inFilter('status_id', statusIds);
+
+      final countMap = <int, int>{};
+      for (final v in allViews) {
+        final sid = (v['status_id'] as num).toInt();
+        countMap[sid] = (countMap[sid] ?? 0) + 1;
+      }
+
+      return rows.map((r) {
+        final id = (r['id'] as num).toInt();
+        return StatusModel.fromSupabaseDto(r).copyWith(
+          viewCount: countMap[id] ?? 0,
+        );
+      }).toList();
     } catch (e) {
       LoggerService.e('StatusRepository', 'getMyStatuses error', e);
       return [];
@@ -94,6 +126,7 @@ class StatusRepository {
     List<String> mentions = const [],
   }) async {
     try {
+      final expiresAt = DateTime.now().toUtc().add(const Duration(hours: 24)).toIso8601String();
       final res = await _supabase.from(kTableStatuses).insert({
         'user_id': userId,
         'media_url': mediaUrl,
@@ -101,6 +134,7 @@ class StatusRepository {
         'text_overlay': textOverlay,
         'text_style_json': textStyleJson,
         'mentions': mentions,
+        'expires_at': expiresAt,
       }).select();
 
       if (res.isNotEmpty) {
@@ -119,6 +153,7 @@ class StatusRepository {
         'status_id': statusId,
         'viewer_id': viewerId,
       });
+      _locallyViewedIds.add(statusId);
     } catch (e) {
       LoggerService.e('StatusRepository', 'markAsViewed error', e);
     }

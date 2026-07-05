@@ -193,7 +193,10 @@ class AudioService {
     }
 
     try {
-      if (kIsWeb || audioPath.startsWith('blob:')) {
+      if (kIsWeb ||
+          audioPath.startsWith('blob:') ||
+          audioPath.startsWith('http://') ||
+          audioPath.startsWith('https://')) {
         await _player.setUrl(audioPath);
       } else {
         await _player.setFilePath(audioPath);

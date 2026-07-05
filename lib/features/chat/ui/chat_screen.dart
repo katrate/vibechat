@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -10,9 +10,12 @@ import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../providers/chat_provider.dart';
 import '../providers/typing_provider.dart';
+import '../providers/reaction_provider.dart';
 import '../../voice/providers/audio_provider.dart';
+import '../../auth/providers/auth_provider.dart';
 import '../../home/providers/home_provider.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/services/draft_service.dart';
 import '../../../core/services/media_download_service.dart';
 import 'widgets/vibe_top_app_bar.dart';
 import 'widgets/contact_carousel.dart';
@@ -21,6 +24,8 @@ import 'widgets/sticker_drawer.dart';
 import 'widgets/control_deck.dart';
 import 'widgets/onboarding_placeholder.dart';
 import 'widgets/typing_indicator.dart';
+import 'widgets/reaction_bar.dart';
+import 'widgets/emoji_picker_dialog.dart';
 import '../../../shared/models/message_model.dart';
 
 /// Main chat screen — orchestrates all chat widgets.
@@ -31,7 +36,7 @@ class ChatScreen extends ConsumerStatefulWidget {
   ConsumerState<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends ConsumerState<ChatScreen> {
+class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObserver {
   final TextEditingController _textCtrl = TextEditingController();
   final ScrollController _scrollCtrl = ScrollController();
   bool _showStickerDrawer = false;
@@ -45,12 +50,34 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   int? _replyingToMessageId;
 
   Timer? _typingStopTimer;
+  bool _isRestoringDraft = false;
+  Timer? _draftSaveTimer;
+
+  /// The conversation key used for draft storage: `{myUid}_{contactUid}`
+  String? get _draftConvoKey {
+    final contact = ref.read(chatProvider).selectedContact;
+    final currentUser = ref.read(currentUserProvider);
+    if (currentUser == null || contact.isPlaceholder) return null;
+    return '${currentUser.uid}_${contact.uid}';
+  }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _textCtrl.addListener(_onTextChanged);
     _scrollCtrl.addListener(_onScrollChanged);
+    // Restore draft after the frame renders (contact is already selected)
+    WidgetsBinding.instance.addPostFrameCallback((_) => _restoreDraft());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Save draft immediately when app goes to background or becomes inactive
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
+      _draftSaveTimer?.cancel();
+      _saveDraft();
+    }
   }
 
   void _onScrollChanged() {
@@ -67,20 +94,71 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   void _onTextChanged() {
-    final notifier = ref.read(typingProvider.notifier);
-    notifier.onUserTyping();
+    // Skip typing indicator broadcast when restoring draft text
+    if (!_isRestoringDraft) {
+      final notifier = ref.read(typingProvider.notifier);
+      notifier.onUserTyping();
 
-    // Debounce: broadcast stop after 2s of no new characters
-    _typingStopTimer?.cancel();
-    _typingStopTimer = Timer(const Duration(seconds: 2), () {
-      notifier.onUserStoppedTyping();
-    });
+      // Debounce: broadcast stop after 2s of no new characters
+      _typingStopTimer?.cancel();
+      _typingStopTimer = Timer(const Duration(seconds: 2), () {
+        notifier.onUserStoppedTyping();
+      });
+    }
+
+    // Debounce save draft to persistent storage (skip during edit mode)
+    if (_editingMessageId == null) {
+      _draftSaveTimer?.cancel();
+      _draftSaveTimer = Timer(const Duration(seconds: 1), () => _saveDraft());
+    }
+  }
+
+  Future<void> _saveDraft() async {
+    final key = _draftConvoKey;
+    if (key == null) return;
+    await DraftService.saveDraft(
+      key,
+      text: _textCtrl.text,
+      replyToId: _replyingToMessageId,
+    );
+  }
+
+  Future<void> _restoreDraft() async {
+    final key = _draftConvoKey;
+    if (key == null) return;
+    final draft = await DraftService.loadDraft(key);
+    if (mounted) {
+      setState(() {
+        _isRestoringDraft = true;
+        if (draft.text.isNotEmpty) {
+          _textCtrl.text = draft.text;
+          _textCtrl.selection = TextSelection.fromPosition(
+            TextPosition(offset: _textCtrl.text.length),
+          );
+        }
+        // Restore reply context unconditionally; actual message
+        // validation happens later in _buildReplyPrefix() on send.
+        _replyingToMessageId = draft.replyToId;
+        _isRestoringDraft = false;
+      });
+    }
+  }
+
+  Future<void> _clearDraft() async {
+    final key = _draftConvoKey;
+    if (key != null) {
+      await DraftService.clearDraft(key);
+    }
   }
 
   @override
   void dispose() {
     final notifier = ref.read(chatProvider.notifier);
+    WidgetsBinding.instance.removeObserver(this);
     _typingStopTimer?.cancel();
+    _draftSaveTimer?.cancel();
+    // Save draft before disposing
+    _saveDraft();
     ref.read(typingProvider.notifier).onUserStoppedTyping();
     _textCtrl.removeListener(_onTextChanged);
     _textCtrl.dispose();
@@ -129,8 +207,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (text.isEmpty) return;
     // Stop typing broadcast immediately when message is sent
     _typingStopTimer?.cancel();
+    _draftSaveTimer?.cancel();
     ref.read(typingProvider.notifier).onUserStoppedTyping();
     _textCtrl.clear();
+    _clearDraft();
     
     if (_editingMessageId != null) {
       ref.read(chatProvider.notifier).editMessage(_editingMessageId!, text);
@@ -153,11 +233,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (context) {
+      builder: (context2) {
         final isOwn = msg.isMe;
         final age = DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(msg.timestamp));
         final canEdit = isOwn && age.inHours < 2 && msg.type == 'TEXT';
         final canDeleteEveryone = isOwn && age.inHours < 2 && msg.status != 'read';
+        final myReaction = ref.read(reactionProvider.notifier).myReaction(msg.id);
 
         return SafeArea(
           child: Column(
@@ -172,7 +253,31 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 8),
+              // Reaction bar
+              ReactionBar(
+                messageId: msg.id,
+                myReaction: myReaction,
+                onReaction: (id, emoji) {
+                  context2.pop();
+                  ref.read(reactionProvider.notifier).toggleReaction(id, emoji);
+                },
+                onEmojiPicker: () {
+                  context2.pop();
+                  showDialog(
+                    context: context,
+                    builder: (_) => EmojiPickerDialog(
+                      onEmojiSelected: (emoji) {
+                        ref
+                            .read(reactionProvider.notifier)
+                            .toggleReaction(msg.id, emoji);
+                      },
+                    ),
+                  );
+                },
+              ),
+              const Divider(color: Color(0xFF1E293B), height: 1),
+              const SizedBox(height: 8),
               ListTile(
                 leading: const Icon(Icons.reply, color: Colors.white),
                 title: const Text('Reply', style: TextStyle(color: Colors.white)),
@@ -530,6 +635,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     ref.listen<ChatState>(chatProvider, (prev, next) {
       if (prev != null && next.messages.length > prev.messages.length) {
         _scrollToBottom();
+      }
+      final ids = next.messages.where((m) => m.id > 0).map((m) => m.id).toList();
+      if (ids.isNotEmpty) {
+        ref.read(reactionProvider.notifier).loadForMessages(ids);
       }
     });
 

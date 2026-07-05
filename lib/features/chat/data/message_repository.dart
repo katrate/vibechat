@@ -4,6 +4,7 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/security/input_sanitizer.dart';
 import '../../../core/services/logger_service.dart';
 import '../../../shared/models/message_model.dart';
+import '../../../shared/models/reaction_model.dart';
 
 /// Repository for all chat message operations using Supabase.
 class MessageRepository {
@@ -124,6 +125,65 @@ class MessageRepository {
     final str = await storage.read(key: 'deleted_for_me_ids');
     if (str == null || str.isEmpty) return [];
     return str.split(',').map((e) => int.tryParse(e)).whereType<int>().toList();
+  }
+
+  // ── Reactions ──────────────────────────────────────────────────────────
+
+  Future<void> addReaction(int messageId, String userId, String emoji) async {
+    try {
+      await _supabase.from(kTableMessageReactions).upsert(
+        {'message_id': messageId, 'user_id': userId, 'emoji': emoji},
+        onConflict: 'message_id,user_id',
+      );
+    } catch (e) {
+      LoggerService.e('MessageRepository', 'addReaction error', e);
+    }
+  }
+
+  Future<void> removeReaction(int messageId, String userId) async {
+    try {
+      await _supabase
+          .from(kTableMessageReactions)
+          .delete()
+          .eq('message_id', messageId)
+          .eq('user_id', userId);
+    } catch (e) {
+      LoggerService.e('MessageRepository', 'removeReaction error', e);
+    }
+  }
+
+  Future<Map<int, List<MessageReaction>>> getReactionsForMessages(
+      List<int> messageIds) async {
+    if (messageIds.isEmpty) return {};
+    try {
+      final rows = await _supabase
+          .from(kTableMessageReactions)
+          .select()
+          .inFilter('message_id', messageIds);
+      final map = <int, List<MessageReaction>>{};
+      for (final row in rows) {
+        final r = MessageReaction.fromSupabaseDto(row);
+        map.putIfAbsent(r.messageId, () => []).add(r);
+      }
+      return map;
+    } catch (e) {
+      LoggerService.e('MessageRepository', 'getReactionsForMessages error', e);
+      return {};
+    }
+  }
+
+  Future<String?> getUserReaction(int messageId, String userId) async {
+    try {
+      final rows = await _supabase
+          .from(kTableMessageReactions)
+          .select('emoji')
+          .eq('message_id', messageId)
+          .eq('user_id', userId)
+          .limit(1);
+      return rows.isNotEmpty ? rows.first['emoji'] as String : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> clearExpired() async {

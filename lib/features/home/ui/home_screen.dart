@@ -9,6 +9,7 @@ import '../../chat/providers/chat_provider.dart';
 import '../../chat/providers/group_provider.dart';
 import '../../home/providers/group_unread_provider.dart';
 import '../../status/providers/status_provider.dart';
+import '../../status/data/status_repository.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/services/realtime_sync_service.dart';
@@ -70,7 +71,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 children: [
                   if (currentUser != null)
                     GestureDetector(
-                      onTap: () => context.push(AppRoutes.statusCreate),
+                      onTap: () => context.push(AppRoutes.myStatus),
                       child: _StatusRing(
                         hasStatus: ref.watch(hasActiveStatusProvider),
                         size: 40,
@@ -443,10 +444,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           },
                           onStatusTap: totalStatuses > 0
                               ? () {
+                                  // Immediately mark friend's statuses as viewed
+                                  // locally so the ring turns grey on return.
+                                  StatusRepository.markStatusesViewedLocally(
+                                    friendStatuses.map((s) => s.id).toSet(),
+                                  );
                                   context.push(AppRoutes.statusViewer, extra: {
                                     'statuses': friendStatuses,
                                     'initialIndex': 0,
-                                  });
+                                  }).then((_) => ref.refresh(friendStatusesProvider));
                                 }
                               : null,
                         );

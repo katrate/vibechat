@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../shared/widgets/vibe_avatar.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../home/providers/home_provider.dart';
 import '../providers/status_provider.dart';
@@ -89,7 +90,7 @@ class _StatusCreateScreenState extends ConsumerState<StatusCreateScreen> {
                       final c = contacts[i];
                       final mentioned = _mentionedUids.contains(c.uid);
                       return ListTile(
-                        leading: Text(c.avatar, style: const TextStyle(fontSize: 24)),
+                        leading: VibeAvatar(avatar: c.avatar, size: 40, fontSize: 24),
                         title: Text(c.name, style: const TextStyle(color: Colors.white, fontSize: 14)),
                         trailing: mentioned
                             ? const Icon(Icons.check_circle, color: AppColors.neonLime, size: 20)
@@ -121,7 +122,7 @@ class _StatusCreateScreenState extends ConsumerState<StatusCreateScreen> {
     setState(() => _isUploading = true);
 
     try {
-      await ref.read(statusProvider.notifier).createStatus(
+      final created = await ref.read(statusProvider.notifier).createStatus(
         mediaUrl: _mediaBase64!,
         mediaType: _mediaType,
         textOverlay: _textOverlayCtrl.text,
@@ -133,6 +134,17 @@ class _StatusCreateScreenState extends ConsumerState<StatusCreateScreen> {
         }),
         mentions: _mentionedUids,
       );
+
+      if (!created && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Failed to post status. Check your connection and try again.'),
+            backgroundColor: Colors.redAccent,
+            duration: Duration(seconds: 3),
+          ),
+        );
+        return;
+      }
 
       if (_mentionedUids.isNotEmpty && context.mounted) {
         final currentUser = ref.read(currentUserProvider);

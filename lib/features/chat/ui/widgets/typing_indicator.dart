@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
 import '../../../../core/theme/app_colors.dart';
 
-/// Three bouncing dots shown above the input area when the contact is typing.
+/// Three bouncing dots shown above the input area when someone is typing.
+///
+/// Provide [typerNames] for group chat to show who is typing.
 class TypingIndicator extends StatefulWidget {
-  const TypingIndicator({super.key});
+  const TypingIndicator({super.key, this.typerNames});
+
+  final List<String>? typerNames;
 
   @override
   State<TypingIndicator> createState() => _TypingIndicatorState();
@@ -51,6 +55,9 @@ class _TypingIndicatorState extends State<TypingIndicator>
 
   @override
   Widget build(BuildContext context) {
+    final names = widget.typerNames;
+    final hasNames = names != null && names.isNotEmpty;
+
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       alignment: Alignment.centerLeft,
@@ -74,30 +81,51 @@ class _TypingIndicatorState extends State<TypingIndicator>
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
-              children: List.generate(3, (i) {
-                return AnimatedBuilder(
-                  animation: _animations[i],
-                  builder: (context, child) {
-                    return Transform.translate(
-                      offset: Offset(0, _animations[i].value),
-                      child: child,
-                    );
-                  },
-                  child: Container(
-                    width: 7,
-                    height: 7,
-                    margin: EdgeInsets.only(right: i < 2 ? 5 : 0),
-                    decoration: BoxDecoration(
-                      color: AppColors.electricPurple,
-                      shape: BoxShape.circle,
+              children: [
+                if (hasNames)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: Text(
+                      _formatNames(names),
+                      style: const TextStyle(
+                        color: AppColors.electricPurple,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                   ),
-                );
-              }),
+                ...List.generate(3, (i) {
+                  return AnimatedBuilder(
+                    animation: _animations[i],
+                    builder: (context, child) {
+                      return Transform.translate(
+                        offset: Offset(0, _animations[i].value),
+                        child: child,
+                      );
+                    },
+                    child: Container(
+                      width: 7,
+                      height: 7,
+                      margin: EdgeInsets.only(right: i < 2 ? 5 : 0),
+                      decoration: BoxDecoration(
+                        color: AppColors.electricPurple,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  );
+                }),
+              ],
             ),
           ),
         ],
       ),
     );
+  }
+
+  String _formatNames(List<String> names) {
+    if (names.isEmpty) return '';
+    if (names.length == 1) return '${names[0]} is typing';
+    if (names.length == 2) return '${names[0]} and ${names[1]} are typing';
+    return '${names[0]}, ${names[1]} and ${names.length - 2} others are typing';
   }
 }

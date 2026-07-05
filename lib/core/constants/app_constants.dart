@@ -44,4 +44,5 @@ const kTableGroupMembers = 'vibe_group_members';
 const kTableGroupMessageStatus = 'vibe_group_message_status';
 const kTableStatuses = 'vibe_statuses';
 const kTableStatusViews = 'vibe_status_views';
+const kTableMessageReactions = 'vibe_message_reactions';
 

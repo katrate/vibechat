@@ -2,6 +2,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/services/logger_service.dart';
 import '../../../shared/models/group_model.dart';
+import '../../../shared/models/reaction_model.dart';
 
 /// Repository for all group chat operations using Supabase.
 class GroupRepository {
@@ -328,6 +329,69 @@ class GroupRepository {
     } catch (e) {
       LoggerService.e('GroupRepository', 'computeGroupMessageStatus error', e);
       return 'sent';
+    }
+  }
+
+  // ── Reactions ────────────────────────────────────────────────────────────
+
+  /// Add or update a reaction on a message (one per user per message).
+  Future<void> addReaction(int messageId, String userId, String emoji) async {
+    try {
+      await _supabase.from(kTableMessageReactions).upsert(
+        {'message_id': messageId, 'user_id': userId, 'emoji': emoji},
+        onConflict: 'message_id,user_id',
+      );
+    } catch (e) {
+      LoggerService.e('GroupRepository', 'addReaction error', e);
+    }
+  }
+
+  /// Remove user's reaction from a message.
+  Future<void> removeReaction(int messageId, String userId) async {
+    try {
+      await _supabase
+          .from(kTableMessageReactions)
+          .delete()
+          .eq('message_id', messageId)
+          .eq('user_id', userId);
+    } catch (e) {
+      LoggerService.e('GroupRepository', 'removeReaction error', e);
+    }
+  }
+
+  /// Get all reactions for a set of message IDs.
+  Future<Map<int, List<MessageReaction>>> getReactionsForMessages(
+      List<int> messageIds) async {
+    if (messageIds.isEmpty) return {};
+    try {
+      final rows = await _supabase
+          .from(kTableMessageReactions)
+          .select()
+          .inFilter('message_id', messageIds);
+      final map = <int, List<MessageReaction>>{};
+      for (final row in rows) {
+        final r = MessageReaction.fromSupabaseDto(row);
+        map.putIfAbsent(r.messageId, () => []).add(r);
+      }
+      return map;
+    } catch (e) {
+      LoggerService.e('GroupRepository', 'getReactionsForMessages error', e);
+      return {};
+    }
+  }
+
+  /// Check if a user has reacted on a message and return the emoji.
+  Future<String?> getUserReaction(int messageId, String userId) async {
+    try {
+      final rows = await _supabase
+          .from(kTableMessageReactions)
+          .select('emoji')
+          .eq('message_id', messageId)
+          .eq('user_id', userId)
+          .limit(1);
+      return rows.isNotEmpty ? rows.first['emoji'] as String : null;
+    } catch (_) {
+      return null;
     }
   }
 

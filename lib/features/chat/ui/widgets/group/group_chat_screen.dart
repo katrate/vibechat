@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -9,17 +9,22 @@ import 'package:path_provider/path_provider.dart';
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../providers/group_provider.dart';
-import '../../../providers/typing_provider.dart';
+import '../../../providers/reaction_provider.dart';
+import '../../widgets/reaction_bar.dart';
+import '../../widgets/emoji_picker_dialog.dart';
+import '../../widgets/reaction_display.dart';
 import '../../../../voice/providers/audio_provider.dart';
 import '../../../../auth/providers/auth_provider.dart';
 import '../../../../../core/constants/app_constants.dart';
 import '../../../../../core/theme/app_colors.dart';
+import '../../../../../core/services/draft_service.dart';
 import '../../../../../core/services/media_download_service.dart';
 import '../../../../../shared/models/group_model.dart';
 import '../../../../../shared/models/message_model.dart';
 import '../../../../../shared/widgets/vibe_avatar.dart';
 import '../sticker_drawer.dart';
 import '../control_deck.dart';
+import '../voice_bubble_widget.dart';
 import '../typing_indicator.dart';
 
 /// Group chat screen.
@@ -30,7 +35,7 @@ class GroupChatScreen extends ConsumerStatefulWidget {
   ConsumerState<GroupChatScreen> createState() => _GroupChatScreenState();
 }
 
-class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
+class _GroupChatScreenState extends ConsumerState<GroupChatScreen> with WidgetsBindingObserver {
   final TextEditingController _textCtrl = TextEditingController();
   final ScrollController _scrollCtrl = ScrollController();
   bool _showStickerDrawer = false;
@@ -41,13 +46,32 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   bool _isAutoScrolling = false;
   final Set<int> _selectedIds = {};
 
+  bool _isRestoringDraft = false;
+  Timer? _draftSaveTimer;
   Timer? _typingStopTimer;
+
+  /// The draft key for group chats: `group_{groupId}`
+  String? get _draftConvoKey {
+    final group = ref.read(groupChatProvider).selectedGroup;
+    if (group == null) return null;
+    return 'group_${group.id}';
+  }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _textCtrl.addListener(_onTextChanged);
     _scrollCtrl.addListener(_onScrollChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _restoreDraft());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
+      _draftSaveTimer?.cancel();
+      _saveDraft();
+    }
   }
 
   void _onScrollChanged() {
@@ -69,18 +93,60 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   }
 
   void _onTextChanged() {
-    final notifier = ref.read(typingProvider.notifier);
-    notifier.onUserTyping();
+    ref.read(groupChatProvider.notifier).onUserTyping();
     _typingStopTimer?.cancel();
     _typingStopTimer = Timer(const Duration(seconds: 2), () {
-      notifier.onUserStoppedTyping();
+      ref.read(groupChatProvider.notifier).onUserStoppedTyping();
     });
+    _draftSaveTimer?.cancel();
+    _draftSaveTimer = Timer(const Duration(seconds: 1), () => _saveDraft());
+  }
+
+  Future<void> _saveDraft() async {
+    final key = _draftConvoKey;
+    if (key == null) return;
+    await DraftService.saveDraft(
+      key,
+      text: _textCtrl.text,
+      replyToId: _replyingToMessageId,
+    );
+  }
+
+  Future<void> _restoreDraft() async {
+    final key = _draftConvoKey;
+    if (key == null) return;
+    final draft = await DraftService.loadDraft(key);
+    if (mounted) {
+      setState(() {
+        _isRestoringDraft = true;
+        if (draft.text.isNotEmpty) {
+          _textCtrl.text = draft.text;
+          _textCtrl.selection = TextSelection.fromPosition(
+            TextPosition(offset: _textCtrl.text.length),
+          );
+        }
+        // Restore reply context unconditionally; actual message
+        // validation happens later in _buildReplyPrefix() on send.
+        _replyingToMessageId = draft.replyToId;
+        _isRestoringDraft = false;
+      });
+    }
+  }
+
+  Future<void> _clearDraft() async {
+    final key = _draftConvoKey;
+    if (key != null) {
+      await DraftService.clearDraft(key);
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _typingStopTimer?.cancel();
-    ref.read(typingProvider.notifier).onUserStoppedTyping();
+    _draftSaveTimer?.cancel();
+    _saveDraft();
+    ref.read(groupChatProvider.notifier).onUserStoppedTyping();
     _textCtrl.removeListener(_onTextChanged);
     _textCtrl.dispose();
     _scrollCtrl.removeListener(_onScrollChanged);
@@ -179,53 +245,39 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     final ids = List<int>.from(_selectedIds);
     _exitSelectionMode();
 
-    final allOwnAndEligible = selectedMsgs.isNotEmpty &&
-        selectedMsgs.every((m) {
-          if (!m.isMe) return false;
-          final age = DateTime.now()
-              .difference(DateTime.fromMillisecondsSinceEpoch(m.timestamp));
-          return age.inHours < 2 && m.status != 'read';
-        });
-
-    if (allOwnAndEligible) {
-      if (!context.mounted) return;
-      final choice = await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          backgroundColor: const Color(0xFF1E293B),
-          title: const Text('Delete Messages',
-              style: TextStyle(color: Colors.white)),
-          content: Text(
-              'Delete ${ids.length} selected ${ids.length == 1 ? 'message' : 'messages'}?',
-              style: const TextStyle(color: Colors.white70)),
-          actions: [
-            TextButton(
-                onPressed: () => ctx.pop(null),
-                child:
-                    const Text('Cancel', style: TextStyle(color: Colors.grey))),
-            TextButton(
-                onPressed: () => ctx.pop('me'),
-                child: const Text('Delete for me',
-                    style: TextStyle(color: Colors.redAccent))),
-            TextButton(
-                onPressed: () => ctx.pop('everyone'),
-                child: const Text('Delete for everyone',
-                    style: TextStyle(color: Colors.redAccent))),
-          ],
-        ),
-      );
-      if (choice == null) return;
-      for (final id in ids) {
-        if (choice == 'everyone') {
-          await ref
-              .read(groupChatProvider.notifier)
-              .deleteMessageForEveryone(id);
-        } else {
-          await ref.read(groupChatProvider.notifier).deleteMessageForMe(id);
-        }
-      }
-    } else {
-      for (final id in ids) {
+    if (!context.mounted) return;
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1E293B),
+        title: const Text('Delete Messages',
+            style: TextStyle(color: Colors.white)),
+        content: Text(
+            'Delete ${ids.length} selected ${ids.length == 1 ? 'message' : 'messages'}?',
+            style: const TextStyle(color: Colors.white70)),
+        actions: [
+          TextButton(
+              onPressed: () => ctx.pop(null),
+              child:
+                  const Text('Cancel', style: TextStyle(color: Colors.grey))),
+          TextButton(
+              onPressed: () => ctx.pop('me'),
+              child: const Text('Delete for me',
+                  style: TextStyle(color: Colors.redAccent))),
+          TextButton(
+              onPressed: () => ctx.pop('everyone'),
+              child: const Text('Delete for everyone',
+                  style: TextStyle(color: Colors.redAccent))),
+        ],
+      ),
+    );
+    if (choice == null) return;
+    for (final id in ids) {
+      if (choice == 'everyone') {
+        await ref
+            .read(groupChatProvider.notifier)
+            .deleteMessageForEveryone(id);
+      } else {
         await ref.read(groupChatProvider.notifier).deleteMessageForMe(id);
       }
     }
@@ -312,13 +364,14 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (context) {
+      builder: (context2) {
         final isOwn = msg.isMe;
         final age = DateTime.now()
             .difference(DateTime.fromMillisecondsSinceEpoch(msg.timestamp));
         final canEdit = isOwn && age.inHours < 2 && msg.type == 'TEXT';
-        final canDeleteEveryone =
-            isOwn && age.inHours < 2 && msg.status != 'read';
+        final canDeleteEveryone = true;
+        final myReaction =
+            ref.read(reactionProvider.notifier).myReaction(msg.id);
 
         return SafeArea(
           child: Column(
@@ -333,7 +386,33 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 8),
+              // Reaction bar
+              ReactionBar(
+                messageId: msg.id,
+                myReaction: myReaction,
+                onReaction: (id, emoji) {
+                  context2.pop();
+                  ref
+                      .read(reactionProvider.notifier)
+                      .toggleReaction(id, emoji);
+                },
+                onEmojiPicker: () {
+                  context2.pop();
+                  showDialog(
+                    context: context,
+                    builder: (_) => EmojiPickerDialog(
+                      onEmojiSelected: (emoji) {
+                        ref
+                            .read(reactionProvider.notifier)
+                            .toggleReaction(msg.id, emoji);
+                      },
+                    ),
+                  );
+                },
+              ),
+              const Divider(color: Color(0xFF1E293B), height: 1),
+              const SizedBox(height: 8),
               ListTile(
                 leading: const Icon(Icons.reply, color: Colors.white),
                 title:
@@ -388,10 +467,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                 leading: const Icon(Icons.delete, color: Colors.redAccent),
                 title: const Text('Delete',
                     style: TextStyle(color: Colors.redAccent)),
-                onTap: () {
-                  context.pop();
-                  _showDeleteDialog(msg, canDeleteEveryone);
-                },
+                  onTap: () {
+                    context.pop();
+                    _showDeleteDialog(msg);
+                  },
               ),
               const SizedBox(height: 16),
             ],
@@ -401,7 +480,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     );
   }
 
-  void _showDeleteDialog(VibeMessage msg, bool canDeleteEveryone) {
+  void _showDeleteDialog(VibeMessage msg) {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
@@ -423,17 +502,16 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             child: const Text('Delete for me',
                 style: TextStyle(color: Colors.redAccent)),
           ),
-          if (canDeleteEveryone)
-            TextButton(
-              onPressed: () {
-                context.pop();
-                ref
-                    .read(groupChatProvider.notifier)
-                    .deleteMessageForEveryone(msg.id);
-              },
-              child: const Text('Delete for everyone',
-                  style: TextStyle(color: Colors.redAccent)),
-            ),
+          TextButton(
+            onPressed: () {
+              context.pop();
+              ref
+                  .read(groupChatProvider.notifier)
+                  .deleteMessageForEveryone(msg.id);
+            },
+            child: const Text('Delete for everyone',
+                style: TextStyle(color: Colors.redAccent)),
+          ),
         ],
       ),
     );
@@ -519,6 +597,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     ref.listen<GroupChatState>(groupChatProvider, (prev, next) {
       if (prev != null && next.messages.length > prev.messages.length) {
         _scrollToBottom();
+      }
+      final ids = next.messages.where((m) => m.id > 0).map((m) => m.id).toList();
+      if (ids.isNotEmpty) {
+        ref.read(reactionProvider.notifier).loadForMessages(ids);
       }
     });
 
@@ -653,9 +735,31 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                           }
 
                           final gs = groupState.groupStatuses[msg.id];
+                          final reactionsMap = ref.watch(reactionProvider);
+                          final msgReactions = reactionsMap[msg.id] ?? [];
+                          final currentUser = ref.read(currentUserProvider);
+                          final grouped = <String, int>{};
+                          String? myEmoji;
+                          for (final r in msgReactions) {
+                            grouped[r.emoji] = (grouped[r.emoji] ?? 0) + 1;
+                            if (currentUser != null &&
+                                r.userId == currentUser.uid) {
+                              myEmoji = r.emoji;
+                            }
+                          }
+                          final reactionData = grouped.entries
+                              .map((e) =>
+                                  (e.key, e.value, e.key == myEmoji))
+                              .toList();
 
                           final bubble = _GroupMessageBubbleWidget(
                             message: msg,
+                            reactions: reactionData,
+                            onReactionTap: (emoji) {
+                              ref
+                                  .read(reactionProvider.notifier)
+                                  .toggleReaction(msg.id, emoji);
+                            },
                             groupTickStatus: gs,
                             onTickTap: msg.isMe
                                 ? () => _showMessageStatusSheet(msg)
@@ -708,8 +812,12 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
               // Typing indicator
               AnimatedSwitcher(
                 duration: const Duration(milliseconds: 200),
-                child: ref.watch(typingProvider)
-                    ? const TypingIndicator(key: ValueKey('typing'))
+                child: groupState.typingUsers.isNotEmpty
+                    ? TypingIndicator(
+                        key: const ValueKey('group-typing'),
+                        typerNames:
+                            groupState.typingUsers.values.toList(),
+                      )
                     : const SizedBox.shrink(key: ValueKey('no-typing')),
               ),
 
@@ -781,12 +889,14 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                 textController: _textCtrl,
                 onSendText: () {
                   _typingStopTimer?.cancel();
-                  ref.read(typingProvider.notifier).onUserStoppedTyping();
+                  _draftSaveTimer?.cancel();
+                  ref.read(groupChatProvider.notifier).onUserStoppedTyping();
                   setState(() {
                     final prefix = _buildReplyPrefix();
                     final text = _textCtrl.text.trim();
                     if (text.isEmpty) return;
                     _textCtrl.clear();
+                    _clearDraft();
                     if (_editingMessageId != null) {
                       ref
                           .read(groupChatProvider.notifier)
@@ -1567,6 +1677,8 @@ class _GroupMessageBubbleWidget extends StatelessWidget {
     this.selectionMode = false,
     this.isSelected = false,
     this.onTap,
+    this.reactions = const [],
+    this.onReactionTap,
   });
 
   final VibeMessage message;
@@ -1580,6 +1692,8 @@ class _GroupMessageBubbleWidget extends StatelessWidget {
   final bool selectionMode;
   final bool isSelected;
   final VoidCallback? onTap;
+  final List<(String emoji, int count, bool isMe)> reactions;
+  final void Function(String emoji)? onReactionTap;
 
   String _formatTime(int timestamp) {
     final date = DateTime.fromMillisecondsSinceEpoch(timestamp).toLocal();
@@ -1604,73 +1718,85 @@ class _GroupMessageBubbleWidget extends StatelessWidget {
           Flexible(
             child: _SwipeToReplyWrapper(
               enabled: !selectionMode,
-              onSwipe: onSwipeToReply,                child: GestureDetector(
+              onSwipe: onSwipeToReply,
+                                child: GestureDetector(
                 onTap: selectionMode ? onTap : null,
                 onDoubleTap: selectionMode ? null : () => onTap?.call(),
                 onLongPress: selectionMode ? null : onLongPress,
                 onSecondaryTapDown: (_) => onLongPress?.call(),
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    Container(
-                      constraints: const BoxConstraints(maxWidth: 280),
-                      decoration: BoxDecoration(
-                          color:
-                              isMe ? AppColors.bubbleMe : AppColors.bubbleThem,
-                          borderRadius: BorderRadius.only(
-                            topLeft: const Radius.circular(16),
-                            topRight: const Radius.circular(16),
-                            bottomLeft: Radius.circular(isMe ? 16 : 4),
-                            bottomRight: Radius.circular(isMe ? 4 : 16),
-                          ),
-                          border: Border.all(
-                            color: isSelected
-                                ? AppColors.neonLime
-                                : (isMe
-                                    ? AppColors.neonLime.withOpacity(0.4)
-                                    : AppColors.electricPurple
-                                        .withOpacity(0.4)),
-                          )),
-                      padding: const EdgeInsets.all(10),
-                      child: Column(
-                        crossAxisAlignment: isMe
-                            ? CrossAxisAlignment.end
-                            : CrossAxisAlignment.start,
-                        children: [
-                          _buildReplyPreview(),
-                          _buildMessageContent(),
-                          const SizedBox(height: 4),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            mainAxisAlignment: MainAxisAlignment.end,
-                            children: [
-                              Text(_formatTime(message.timestamp),
-                                  style: TextStyle(
-                                      fontSize: 10,
-                                      color: Colors.white.withOpacity(0.6))),
-                              if (isMe) ...[const SizedBox(width: 4), _buildGroupTick()],
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (isSelected)
-                      Positioned(
-                        top: -6,
-                        right: -6,
-                        child: Container(
-                          width: 22,
-                          height: 22,
-                          decoration: const BoxDecoration(
-                            color: AppColors.neonLime,
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(Icons.check,
-                              size: 14, color: Colors.black),
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Container(
+                        constraints: const BoxConstraints(maxWidth: 280),
+                        decoration: BoxDecoration(
+                            color: isMe
+                                ? AppColors.bubbleMe
+                                : AppColors.bubbleThem,
+                            borderRadius: BorderRadius.only(
+                              topLeft: const Radius.circular(16),
+                              topRight: const Radius.circular(16),
+                              bottomLeft: Radius.circular(isMe ? 16 : 4),
+                              bottomRight: Radius.circular(isMe ? 4 : 16),
+                            ),
+                            border: Border.all(
+                              color: isSelected
+                                  ? AppColors.neonLime
+                                  : (isMe
+                                      ? AppColors.neonLime.withOpacity(0.4)
+                                      : AppColors.electricPurple
+                                          .withOpacity(0.4)),
+                            )),
+                        padding: const EdgeInsets.all(10),
+                        child: Column(
+                          crossAxisAlignment: isMe
+                              ? CrossAxisAlignment.end
+                              : CrossAxisAlignment.start,
+                          children: [
+                            _buildReplyPreview(),
+                            _buildMessageContent(),
+                            const SizedBox(height: 4),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                Text(_formatTime(message.timestamp),
+                                    style: TextStyle(
+                                        fontSize: 10,
+                                        color: Colors.white
+                                            .withOpacity(0.6))),
+                                if (isMe) ...[
+                                  const SizedBox(width: 4),
+                                  _buildGroupTick()
+                                ],
+                              ],
+                            ),
+                            // Reactions badge inside the bubble
+                            if (reactions.isNotEmpty)
+                              ReactionDisplay(
+                                reactions: reactions,
+                                onReactionTap: onReactionTap,
+                              ),
+                          ],
                         ),
                       ),
-                  ],
-                ),
+                      if (isSelected)
+                        Positioned(
+                          top: -6,
+                          right: -6,
+                          child: Container(
+                            width: 22,
+                            height: 22,
+                            decoration: const BoxDecoration(
+                              color: AppColors.neonLime,
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(Icons.check,
+                                size: 14, color: Colors.black),
+                          ),
+                        ),
+                    ],
+                  ),
               ),
             ),
           ),
@@ -1773,23 +1899,13 @@ class _GroupMessageBubbleWidget extends StatelessWidget {
                   color: Colors.white)),
         );
       case 'VOICE':
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            GestureDetector(
-              onTap: onPlayAudio,
-              child: Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                    color: AppColors.neonLime, shape: BoxShape.circle),
-                child: Icon(Icons.play_arrow, color: Colors.black, size: 18),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Text('${(message.audioDurationMs / 1000).round()}s voice',
-                style: const TextStyle(color: Colors.white70, fontSize: 12)),
-          ],
+        return VoiceBubbleWidget(
+          message: message,
+          isMe: message.isMe,
+          isPlaying: activePlayPath == message.audioPath,
+          playbackProgress:
+              activePlayPath == message.audioPath ? playbackProgress : 0.0,
+          onPlay: onPlayAudio,
         );
       case 'IMAGE':
       case 'VIDEO':

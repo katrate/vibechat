@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,8 +8,10 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../shared/models/message_model.dart';
 import '../../../../shared/widgets/vibe_avatar.dart';
 import '../../../../shared/widgets/media_preview.dart';
+import 'voice_bubble_widget.dart';
 import '../../../auth/providers/auth_provider.dart';
-import 'waveform_visualizer.dart';
+import '../../providers/reaction_provider.dart';
+import 'reaction_display.dart';
 
 /// Renders a single chat message bubble.
 /// Mirrors Android [MessageBubbleItem] composable.
@@ -229,6 +230,8 @@ class MessageBubble extends ConsumerWidget {
                                 ],
                               ],
                             ),
+                            // Reactions badge inside the bubble
+                            _buildReactions(ref),
                           ],
                         ),
                       ),
@@ -250,7 +253,6 @@ class MessageBubble extends ConsumerWidget {
                   ),
                 ),
               ),
-
 
             ],
           )),
@@ -278,6 +280,29 @@ class MessageBubble extends ConsumerWidget {
         }
       },
       child: content,
+    );
+  }
+
+  Widget _buildReactions(WidgetRef ref) {
+    final reactionsMap = ref.watch(reactionProvider);
+    final msgReactions = reactionsMap[message.id] ?? [];
+    if (msgReactions.isEmpty) return const SizedBox.shrink();
+    final user = ref.read(currentUserProvider);
+    final grouped = <String, int>{};
+    String? myEmoji;
+    for (final r in msgReactions) {
+      grouped[r.emoji] = (grouped[r.emoji] ?? 0) + 1;
+      if (user != null && r.userId == user.uid) myEmoji = r.emoji;
+    }
+    return ReactionDisplay(
+      reactions: grouped.entries
+          .map((e) => (e.key, e.value, e.key == myEmoji))
+          .toList(),
+      onReactionTap: (emoji) {
+        ref
+            .read(reactionProvider.notifier)
+            .toggleReaction(message.id, emoji);
+      },
     );
   }
 
@@ -349,20 +374,19 @@ class MessageBubble extends ConsumerWidget {
 
   Widget _buildContent(bool isMe, BuildContext context) {
     switch (message.type) {
-      case 'VOICE':
-        return Column(
-          crossAxisAlignment: isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-          children: [
-            _buildReplyPreview(),
-            _VoiceBubble(
-              message: message,
-              isMe: isMe,
-              isPlaying: _isPlaying,
-              playbackProgress: _isPlaying ? playbackProgress : 0.0,
-              onPlay: onPlayAudio,
-            ),
-          ],
-        );
+      case 'VOICE':          return Column(
+            crossAxisAlignment: isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+            children: [
+              _buildReplyPreview(),
+              VoiceBubbleWidget(
+                message: message,
+                isMe: isMe,
+                isPlaying: _isPlaying,
+                playbackProgress: _isPlaying ? playbackProgress : 0.0,
+                onPlay: onPlayAudio,
+              ),
+            ],
+          );
       case 'STICKER':
         return Column(
           crossAxisAlignment: isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
@@ -399,90 +423,7 @@ class MessageBubble extends ConsumerWidget {
   }
 }
 
-// ── Voice Bubble ───────────────────────────────────────────────────────────
 
-class _VoiceBubble extends StatelessWidget {
-  const _VoiceBubble({
-    required this.message,
-    required this.isMe,
-    required this.isPlaying,
-    required this.playbackProgress,
-    required this.onPlay,
-  });
-
-  final VibeMessage message;
-  final bool isMe;
-  final bool isPlaying;
-  final double playbackProgress;
-  final VoidCallback onPlay;
-
-  @override
-  Widget build(BuildContext context) {
-    final activeColor = isMe ? AppColors.neonLime : AppColors.cyberPink;
-    final btnBg = isMe ? AppColors.neonLime : AppColors.electricPurple;
-    final btnIconColor = isMe ? Colors.black : Colors.white;
-
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        // Play/Pause button
-        GestureDetector(
-          onTap: onPlay,
-          child: Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(color: btnBg, shape: BoxShape.circle),
-            child: Icon(
-              isPlaying ? Icons.pause : Icons.play_arrow,
-              color: btnIconColor,
-              size: 18,
-            ),
-          ),
-        ),
-        const SizedBox(width: 10),
-        // Waveform + metadata
-        Flexible(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              WaveformVisualizer(
-                amplitudes: message.getWaveformFloats(),
-                progress: playbackProgress,
-                activeColor: activeColor,
-                height: 30,
-              ),
-              const SizedBox(height: 4),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    '${(message.audioDurationMs / 1000).round()}s voice',
-                    style: const TextStyle(fontSize: 9, color: Colors.grey),
-                  ),
-                  if (message.textContent != null &&
-                      message.textContent!.isNotEmpty &&
-                      message.getCleanText() != 'vibe recording')
-                    Flexible(
-                      child: Text(
-                        '"${message.getCleanText()}"',
-                        style: const TextStyle(
-                          fontSize: 9,
-                          fontStyle: FontStyle.italic,
-                          color: Colors.grey,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
 
 // ── Sticker Bubble ─────────────────────────────────────────────────────────
 

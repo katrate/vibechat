@@ -44,7 +44,10 @@ class GroupUnreadCountsNotifier extends StateNotifier<Map<int, int>> {
           .eq('user_id', uid)
           .neq('status', 'read');
 
-      if (statusRows.isEmpty) return;
+      if (statusRows.isEmpty) {
+        state = {};
+        return;
+      }
 
       // Get the message IDs and look up their group_id
       final unreadMsgIds = statusRows

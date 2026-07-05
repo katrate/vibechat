@@ -36,7 +36,7 @@ class StatusNotifier extends StateNotifier<AsyncValue<List<StatusModel>>> {
 
   final Ref _ref;
 
-  Future<void> createStatus({
+  Future<bool> createStatus({
     required String mediaUrl,
     required String mediaType,
     String textOverlay = '',
@@ -44,10 +44,10 @@ class StatusNotifier extends StateNotifier<AsyncValue<List<StatusModel>>> {
     List<String> mentions = const [],
   }) async {
     final currentUser = _ref.read(currentUserProvider);
-    if (currentUser == null) return;
+    if (currentUser == null) return false;
 
     final repo = _ref.read(statusRepositoryProvider);
-    await repo.createStatus(
+    final result = await repo.createStatus(
       userId: currentUser.uid,
       mediaUrl: mediaUrl,
       mediaType: mediaType,
@@ -55,8 +55,11 @@ class StatusNotifier extends StateNotifier<AsyncValue<List<StatusModel>>> {
       textStyleJson: textStyleJson,
       mentions: mentions,
     );
+    if (result == null) return false;
+
     _ref.invalidate(myStatusesProvider);
     _ref.invalidate(friendStatusesProvider);
+    return true;
   }
 
   Future<void> deleteStatus(int statusId) async {

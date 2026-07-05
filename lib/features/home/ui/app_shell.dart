@@ -21,14 +21,14 @@ class AppShell extends ConsumerWidget {
 
     int totalUnread = 0;
     for (final count in oneOnOneUnread.values) {
-      totalUnread += count;
+      if (count > 0) totalUnread++;
     }
     for (final count in groupUnread.values) {
-      totalUnread += count;
+      if (count > 0) totalUnread++;
     }
 
     final showBadge = totalUnread > 0;
-    final badgeLabel = '$totalUnread';
+    final badgeLabel = totalUnread > 99 ? '99+' : '$totalUnread';
 
     return Scaffold(
       backgroundColor: AppColors.cosmicVoid,

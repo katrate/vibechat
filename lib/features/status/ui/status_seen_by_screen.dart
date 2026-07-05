@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../shared/widgets/vibe_avatar.dart';
 import '../providers/status_provider.dart';
 
 class StatusSeenByScreen extends ConsumerWidget {
@@ -45,11 +46,7 @@ class StatusSeenByScreen extends ConsumerWidget {
                 ),
                 child: Row(
                   children: [
-                    Container(
-                      width: 40, height: 40,
-                      decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFF1E293B)),
-                      child: Center(child: Text(v.viewerAvatar, style: const TextStyle(fontSize: 20))),
-                    ),
+                    VibeAvatar(avatar: v.viewerAvatar, size: 40, fontSize: 20),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Text(v.viewerName, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),

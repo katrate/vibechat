@@ -14,6 +14,7 @@ import '../../features/chat/ui/widgets/group/create_group_screen.dart';
 import '../../features/chat/ui/widgets/group/group_chat_screen.dart';
 import '../../features/status/ui/status_create_screen.dart';
 import '../../features/status/ui/status_viewer_screen.dart';
+import '../../features/status/ui/my_status_screen.dart';
 import '../../shared/models/status_model.dart';
 
 /// Route names for type-safe navigation.
@@ -29,6 +30,7 @@ abstract final class AppRoutes {
   static const groupChat = '/group-chat';
   static const statusCreate = '/status-create';
   static const statusViewer = '/status-viewer';
+  static const myStatus = '/my-status';
 }
 
 /// Provides the [GoRouter] instance to the widget tree.
@@ -132,6 +134,11 @@ final routerProvider = Provider<GoRouter>((ref) {
             initialIndex: extra['initialIndex'] as int,
           );
         },
+      ),
+      GoRoute(
+        path: AppRoutes.myStatus,
+        name: 'myStatus',
+        builder: (context, state) => const MyStatusScreen(),
       ),
     ],
     errorBuilder: (context, state) => Scaffold(
