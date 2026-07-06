@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import '../providers/search_provider.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../shared/models/user_model.dart';
@@ -43,7 +44,13 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   _CircleBtn(
                     icon: Icons.arrow_back,
                     iconColor: AppColors.neonLime,
-                    onTap: () => Navigator.of(context).pop(),
+                    onTap: () {
+                      if (context.canPop()) {
+                        context.pop();
+                      } else {
+                        context.go('/home');
+                      }
+                    },
                   ),
                   const SizedBox(width: 12),
                   Flexible(

@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:universal_io/io.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -459,16 +461,43 @@ class GroupChatNotifier extends StateNotifier<GroupChatState> {
     if (result == null) return;
 
     // Upload audio to Supabase Storage so it's accessible across devices
-    // and survives restart (local temp file paths don't persist).
+    // and survives restart.
+    // On web, the recorder returns a blob: URL (browser memory), not a file path.
+    // On native, it returns a real file path. Both need uploading to Supabase.
     String audioPath = result.audioPath;
     if (!audioPath.startsWith('mock://')) {
+      // Ensure the bucket exists and is PUBLIC so receivers can play the audio.
       try {
-        await Supabase.instance.client.storage.createBucket('chat_media');
-      } catch (_) {}
+        await Supabase.instance.client.storage.createBucket(
+          'chat_media',
+          const BucketOptions(public: true),
+        );
+      } catch (_) {
+        // Bucket already exists — try to update it to public.
+        try {
+          await Supabase.instance.client.storage.updateBucket(
+            'chat_media',
+            const BucketOptions(public: true),
+          );
+        } catch (_) {}
+      }
       try {
-        final file = File(audioPath);
-        if (await file.exists()) {
-          final bytes = await file.readAsBytes();
+        Uint8List? bytes;
+
+        if (kIsWeb) {
+          // On web the recorder gives us a blob: URL — fetch its bytes via http.
+          final response = await http.get(Uri.parse(audioPath));
+          if (response.statusCode == 200) {
+            bytes = response.bodyBytes;
+          }
+        } else {
+          final file = File(audioPath);
+          if (await file.exists()) {
+            bytes = await file.readAsBytes();
+          }
+        }
+
+        if (bytes != null && bytes.isNotEmpty) {
           final storagePath = 'voice_clips/${DateTime.now().millisecondsSinceEpoch}.m4a';
           await Supabase.instance.client.storage.from('chat_media').uploadBinary(
             storagePath,
@@ -481,6 +510,7 @@ class GroupChatNotifier extends StateNotifier<GroupChatState> {
           audioPath = Supabase.instance.client.storage
               .from('chat_media')
               .getPublicUrl(storagePath);
+          LoggerService.d('GroupChatNotifier', 'Audio uploaded, public URL: $audioPath');
         }
       } catch (e) {
         LoggerService.e('GroupChatNotifier', 'audio upload failed', e);

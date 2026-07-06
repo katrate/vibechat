@@ -52,7 +52,7 @@ class UnreadCountsNotifier extends StateNotifier<Map<String, int>> {
     final currentUser = _ref.read(currentUserProvider);
     if (currentUser == null) return;
 
-    if (record['receiver_uid'] == currentUser.uid) {
+    if (record['receiver_uid'] == currentUser.uid && record['group_id'] == null) {
       final senderUid = record['sender_uid'] as String;
       final results = await Supabase.instance.client
           .from(kTableUsers)
@@ -101,6 +101,7 @@ class UnreadCountsNotifier extends StateNotifier<Map<String, int>> {
           .from(kTableMessages)
           .select('id, sender_uid')
           .eq('receiver_uid', currentUser.uid)
+          .isFilter('group_id', null)
           .or('status.neq.read,status.is.null');
 
       if (msgs.isEmpty) {

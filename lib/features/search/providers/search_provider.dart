@@ -133,8 +133,13 @@ class SearchNotifier extends StateNotifier<SearchState> {
   List<VibeUser> _enrichFromState(List<VibeUser> users) {
     final incomingUids = state.incomingRequests.map((r) => r.uid).toSet();
     final outgoingUids = state.outgoingRequests.map((r) => r.uid).toSet();
+    final contacts = _ref.read(contactsProvider).valueOrNull ?? [];
+    final contactUids = contacts.map((c) => c.uid).toSet();
 
     return users.map((u) {
+      if (contactUids.contains(u.uid)) {
+        return u.copyWith(friendStatus: 'ACCEPTED');
+      }
       if (incomingUids.contains(u.uid)) {
         return u.copyWith(friendStatus: 'RECEIVED');
       }
