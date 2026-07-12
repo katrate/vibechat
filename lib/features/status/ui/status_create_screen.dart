@@ -11,7 +11,8 @@ import '../../home/providers/home_provider.dart';
 import '../providers/status_provider.dart';
 
 class StatusCreateScreen extends ConsumerStatefulWidget {
-  const StatusCreateScreen({super.key});
+  const StatusCreateScreen({super.key, this.repostData});
+  final Map<String, dynamic>? repostData;
 
   @override
   ConsumerState<StatusCreateScreen> createState() => _StatusCreateScreenState();
@@ -27,6 +28,15 @@ class _StatusCreateScreenState extends ConsumerState<StatusCreateScreen> {
   bool _showTextEditor = false;
   final List<String> _mentionedUids = [];
   bool _isUploading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.repostData != null) {
+      _mediaBase64 = widget.repostData!['mediaUrl'];
+      _mediaType = widget.repostData!['mediaType'] ?? 'image';
+    }
+  }
 
   @override
   void dispose() {
@@ -88,7 +98,8 @@ class _StatusCreateScreenState extends ConsumerState<StatusCreateScreen> {
                     itemCount: contacts.length,
                     itemBuilder: (ctx, i) {
                       final c = contacts[i];
-                      final mentioned = _mentionedUids.contains(c.uid);
+                      final mentionKey = '${c.uid}|${c.name}';
+                      final mentioned = _mentionedUids.contains(mentionKey);
                       return ListTile(
                         leading: VibeAvatar(avatar: c.avatar, size: 40, fontSize: 24),
                         title: Text(c.name, style: const TextStyle(color: Colors.white, fontSize: 14)),
@@ -98,9 +109,9 @@ class _StatusCreateScreenState extends ConsumerState<StatusCreateScreen> {
                         onTap: () {
                           setState(() {
                             if (mentioned) {
-                              _mentionedUids.remove(c.uid);
+                              _mentionedUids.remove(mentionKey);
                             } else {
-                              _mentionedUids.add(c.uid);
+                              _mentionedUids.add(mentionKey);
                             }
                           });
                           Navigator.pop(ctx);
@@ -131,6 +142,7 @@ class _StatusCreateScreenState extends ConsumerState<StatusCreateScreen> {
           'size': _textSize,
           'x': _textPosition.dx,
           'y': _textPosition.dy,
+          if (widget.repostData != null) 'repostData': widget.repostData,
         }),
         mentions: _mentionedUids,
       );
@@ -254,13 +266,15 @@ class _StatusCreateScreenState extends ConsumerState<StatusCreateScreen> {
               child: Stack(
                 children: [
                   if (_mediaBase64 != null)
-                    Image.memory(
-                      base64Decode(_mediaBase64!.split(',').last),
-                      fit: BoxFit.contain,
-                      width: double.infinity,
-                      height: double.infinity,
-                      errorBuilder: (_, __, ___) => const Center(child: Text('Failed to load', style: TextStyle(color: Colors.white))),
-                    ),
+                    widget.repostData != null
+                        ? _buildRepostFrame()
+                        : Image.memory(
+                            base64Decode(_mediaBase64!.split(',').last),
+                            fit: BoxFit.contain,
+                            width: double.infinity,
+                            height: double.infinity,
+                            errorBuilder: (_, __, ___) => const Center(child: Text('Failed to load', style: TextStyle(color: Colors.white))),
+                          ),
                   if (_textOverlayCtrl.text.isNotEmpty)
                     Positioned(
                       left: _textPosition.dx,

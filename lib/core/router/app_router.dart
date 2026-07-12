@@ -122,7 +122,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: AppRoutes.statusCreate,
         name: 'statusCreate',
-        builder: (context, state) => const StatusCreateScreen(),
+        builder: (context, state) {
+          final extra = state.extra as Map<String, dynamic>?;
+          return StatusCreateScreen(repostData: extra);
+        },
       ),
       GoRoute(
         path: AppRoutes.statusViewer,

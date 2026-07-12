@@ -40,9 +40,7 @@ class ContactCarousel extends ConsumerWidget {
           final unreadCount = unreadCounts[contact.name] ?? 0;
           final isOnline = ref.watch(presenceProvider).contains(contact.uid);
 
-          return MouseRegion(
-            cursor: SystemMouseCursors.click,
-            child: GestureDetector(
+          return GestureDetector(
             onTap: () => onSelectContact(contact),
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 200),
@@ -114,11 +112,9 @@ class ContactCarousel extends ConsumerWidget {
                 ],
               ),
             ),
-            ),
           );
         },
       ),
     );
   }
 }
-
