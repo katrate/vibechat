@@ -1,17 +1,39 @@
 # vibechat
 
-A new Flutter project.
+Flutter chat app (Vibe Space).
 
-## Getting Started
+A portrait-locked Flutter app with a dark theme, Riverpod state, Supabase backend, and a few security/utility helpers (input sanitization, password validation, nonce handling, draft storage, logging).
 
-This project is a starting point for a Flutter application.
+## What it does
 
-A few resources to get you started if this is your first Flutter project:
+- Chat-focused mobile experience.
+- Router-based navigation.
+- Supabase-backed auth/backend integration.
+- Dark, immersive UI with a transparent status bar.
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+## Stack
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+- Flutter.
+- Riverpod for state.
+- Supabase Flutter for backend connectivity.
+- Custom router, theme, and core services.
+
+## Get started
+
+```bash
+flutter pub get
+flutter run
+```
+
+You'll need a `.env` with the Supabase URL and anon key before running.
+
+## Project layout
+
+- `lib/core/` — router, theme, security helpers, services.
+- `lib/shared/` — shared providers.
+- `android/` and `ios/` — platform scaffolding.
+
+## Notes
+
+- This is a personal project. Backend setup, env vars, and any real credentials are your responsibility.
+- Security helpers here are scaffolding, not a guarantee; review them before trusting them with anything sensitive.
